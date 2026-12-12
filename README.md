@@ -1,15 +1,35 @@
-# shoosh (shoossh)
+# shoossh
 
 **SSH sign-in with short-lived, proof-of-possession access tokens, backed by a TPM key on Windows.**
 
 A Windows SSH agent signs you in once, renews short-lived proof-of-possession (PoP) access tokens in the background, and presents them to the SSH host inside an SSH certificate. One TPM-backed key both binds the access tokens and signs the SSH login, and the private key never leaves the TPM.
 
-Client and server both keep stock OpenSSH. shoosh adds two components:
+Client and server both keep stock OpenSSH. shoossh adds two components:
 
 - **A TPM-aware Windows SSH agent**
 - **A server-side token verifier**
 
-> **Status:** working prototype. `shoosh` signs in to Entra, gets key-bound access tokens, issues SSH certificates, runs an SSH agent that renews them, and verifies them on the host. On Windows the key is created in the TPM, the refresh token is encrypted with DPAPI, and a tray app shows the agent's state. The Windows side hasn't yet been run on Windows.
+Both are one command-line program, `shoosh`.
+
+## Status
+
+**Working prototype, not yet run on Windows.** Every component in the design is built. The whole flow works end to end on Linux against a real Entra tenant: sign-in, key-bound tokens, SSH certificates, the renewing agent, the tray and the host verifier. The Windows-specific code compiles and has tests, but none of it has run on Windows yet.
+
+| Component | Command | State |
+|-----------|---------|-------|
+| Sign-in and PoP tokens | `shoosh login`, `shoosh token` | Works against Entra. SHR binds access tokens to the key; Entra ignores DPoP |
+| SSH certificate | `shoosh ssh-cert` | Works with stock OpenSSH |
+| Host verifier | `shoosh verify` | Works with stock `sshd`. Root is allowed like any other account (unit-tested; the end-to-end test logged in as an ordinary user) |
+| Renewing SSH agent | `shoosh agent` | Works on Linux. The Windows named pipe is untested |
+| Tray app | `shoosh tray` | Works on Linux (StatusNotifierItem). Untested on Windows; not built for macOS |
+| TPM key | `shoosh login --key-store` | Windows only; untested. Falls back to a software key elsewhere |
+| Refresh token at rest | | DPAPI on Windows, untested. Plain text in an owner-only file elsewhere |
+
+Known gaps:
+
+- **Entra doesn't bind the refresh token to the key.** A stolen refresh token can mint tokens for another key. DPAPI stops other users and copied files, but not malware running as you. See [step 3](#3-get-and-renew-the-api-access-token).
+- **Windows testing:** the TPM calls, DPAPI, the named pipe and the tray need a first run on Windows.
+- **Not yet built:** packaging (an installer, or a signed binary), and a way to install the host verifier other than by hand.
 
 ## Flow
 
@@ -133,7 +153,7 @@ go build ./cmd/shoosh
 **Entra app registrations.** You need two:
 
 1. **The API.** In its *Expose an API* page, set an Application ID URI (for example `api://shoosh-ssh`) and add a scope named `ssh.login`.
-2. **The client.** Add a *Mobile and desktop applications* platform with the redirect URI `http://localhost/login-callback`. Entra ignores the port of a `localhost` redirect URI, so this covers every port shoosh tries. Set *Allow public client flows* to **Yes**. Under *API permissions*, add the API's `ssh.login` scope.
+2. **The client.** Add a *Mobile and desktop applications* platform with the redirect URI `http://localhost/login-callback`. Entra ignores the port of a `localhost` redirect URI, so this covers every port `shoosh login` tries. Set *Allow public client flows* to **Yes**. Under *API permissions*, add the API's `ssh.login` scope.
 
 **Step 1: sign in.** This opens the browser, then saves the refresh token and the key under your user config directory:
 
@@ -157,7 +177,7 @@ shoosh ssh-cert --principal <unix-user>
 
 The certificate is signed by the shoossh key itself, and carries the access token in a `pop-token@shoossh.org` extension. It expires when the token does, after about an hour, so run the command again for a new one. `ssh -i ~/.ssh/id_shoossh <unix-user>@<host>` presents it, but a host only accepts it once the token verifier is installed there.
 
-shoosh remembers the API scope from the last `login` or `token`, so `--api-scope` can usually be left out.
+`shoosh` remembers the API scope from the last `login` or `token`, so `--api-scope` can usually be left out.
 
 A TPM key can't be written to a file, so with one `ssh-cert` refuses and you use the agent instead.
 
@@ -187,7 +207,7 @@ Point `ssh` at the agent:
 | Orange **!** | No usable certificate: sign-in required, or renewal failing after the certificate expired |
 | Grey swoosh | No agent is running |
 
-The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. It also has **Renew now**, **Open log** (`tray.log` in the shoosh folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoosh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. You need to run `shoosh login` once before the tray can sign you in, because the tray takes the tenant and app from that sign-in.
+The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. It also has **Renew now**, **Open log** (`tray.log` in the `shoosh` settings folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoosh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. You need to run `shoosh login` once before the tray can sign you in, because the tray takes the tenant and app from that sign-in.
 
 On Windows, build the tray as a GUI program so no console window opens, and start it at logon:
 
@@ -234,7 +254,7 @@ AuthorizedKeysCommandUser shoossh
 
 For each login, the verifier checks the token's Entra signature, issuer, tenant, audience, expiry and `ssh.login` scope. It also checks that the token is bound to the certificate's key, and that the policy allows the user to log in as the requested account. If all of that passes, it answers `sshd` with `cert-authority,principals="<user>" <certificate key>`. `sshd` then checks the certificate and the login signature itself. Keys that aren't shoossh certificates get no answer, so `authorized_keys` keeps working alongside it. Each decision is logged as `ALLOW` or `DENY` with the reason. Logging in as root needs nothing special: it's an `allow` line like any other, and `sshd`'s default `PermitRootLogin prohibit-password` already permits certificate logins.
 
-**Proof-of-possession schemes.** `--scheme shr` (the default) uses Entra's signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. `--scheme dpop` uses standard DPoP (RFC 9449), which Entra ignored in testing. shoosh checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, shoosh refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
+**Proof-of-possession schemes.** `--scheme shr` (the default) uses Entra's signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. `--scheme dpop` uses standard DPoP (RFC 9449), which Entra ignored in testing. `shoosh` checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, `shoosh` refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
 
 ## Token roles
 
