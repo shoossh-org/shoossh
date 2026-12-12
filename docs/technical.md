@@ -15,7 +15,7 @@ Both are one command-line program, `shoossh`.
 
 ## Status
 
-**Working prototype.** Every component in the design is built, and the whole flow works end to end against a real Entra tenant: sign-in, key-bound tokens, SSH certificates, the renewing agent, the tray and the host verifier. On Windows, the MSI, the tray, a TPM key, OpenSSH and PuTTY logins have all worked against a Linux host running the verifier package.
+**Working prototype.** Every component in the design is built, and the whole flow works end to end with Microsoft Entra ID: sign-in, key-bound tokens, SSH certificates, the renewing agent, the tray and the host verifier. On Windows, the MSI, the tray, a TPM key, OpenSSH and PuTTY logins have all worked against a Linux host running the verifier package.
 
 | Component | Command | State |
 |-----------|---------|-------|
@@ -120,11 +120,11 @@ The agent checks every access token it gets. If the token type or `cnf` claim do
 
 Access tokens are short-lived. Before each one expires, the agent refreshes again and updates the SSH certificate it offers. When Entra rotates the refresh token, the agent keeps the new one. The tray app shows credential status, and prompts you to sign in again when silent renewal stops working.
 
-**Tested against a real tenant (December 2026):**
+**How Entra handles the schemes:**
 
-- **SHR works.** The API access token came back as `token_type` `pop`, with `cnf.kid` equal to the key's thumbprint.
-- **Entra ignored DPoP.** For this public client it issued plain bearer tokens.
-- **The refresh token is not bound to the key.** With SHR, the token request only names the key, and nothing in it is signed by the key. Entra accepted the refresh token with a request naming a different key, and issued an access token bound to that key.
+- **SHR works.** Entra returns the API access token as `token_type` `pop`, with `cnf.kid` equal to the key's thumbprint.
+- **Entra ignores DPoP.** For a public client it issues plain bearer tokens.
+- **The refresh token is not bound to the key.** With SHR, the token request only names the key, and nothing in it is signed by the key. Entra accepts the refresh token with a request naming a different key, and issues an access token bound to that key.
 
 So a stolen access token is useless without the key, but a stolen **refresh token** is enough to get access tokens for a key of the thief's own, and to log in. Entra refresh tokens last up to 90 days. So shoossh never writes the refresh token to disk. Only the running agent (or the tray, which runs it) holds it, in memory:
 
@@ -406,7 +406,7 @@ So with both on, logging in as root takes a grant, root in `shoossh-users` on th
 
 Role values are matched exactly, case included, as Entra issues them. Role changes take effect on the next access token, so within about an hour, or straight away after **Renew now** in the tray. A role removed in Entra stops working when the current token expires.
 
-**Proof-of-possession schemes.** `--scheme shr` (the default) uses Entra's signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. `--scheme dpop` uses standard DPoP (RFC 9449), which Entra ignored in testing. `shoossh` checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, `shoossh` refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
+**Proof-of-possession schemes.** `--scheme shr` (the default) uses Entra's signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. `--scheme dpop` uses standard DPoP (RFC 9449), which Entra ignores. `shoossh` checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, `shoossh` refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
 
 ## Token roles
 

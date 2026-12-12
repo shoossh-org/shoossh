@@ -68,7 +68,7 @@ Step-by-step guides: [Registering shoossh with Entra](docs/idp_registration.md),
 
 ## Status
 
-shoossh is a **working prototype**. The whole flow works against a real Entra tenant, from Windows and Linux computers to Linux servers. It has not had a security review, and no licence has been chosen yet.
+shoossh is a **working prototype**. The whole flow works with Microsoft Entra ID, from Windows and Linux computers to Linux servers. It has not had a security review, and no licence has been chosen yet.
 
 ## Learn more
 
