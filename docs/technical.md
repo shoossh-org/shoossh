@@ -1,4 +1,6 @@
-# shoossh
+# shoossh: technical details
+
+This page covers how shoossh works and how to set it up. For what shoossh is for, start with the [project overview](../README.md).
 
 **SSH sign-in with short-lived, proof-of-possession access tokens, backed by a TPM key on Windows.**
 
@@ -13,23 +15,23 @@ Both are one command-line program, `shoossh`.
 
 ## Status
 
-**Working prototype, not yet run on Windows.** Every component in the design is built. The whole flow works end to end on Linux against a real Entra tenant: sign-in, key-bound tokens, SSH certificates, the renewing agent, the tray and the host verifier. The Windows-specific code compiles and has tests, but none of it has run on Windows yet.
+**Working prototype.** Every component in the design is built, and the whole flow works end to end against a real Entra tenant: sign-in, key-bound tokens, SSH certificates, the renewing agent, the tray and the host verifier. On Windows, the MSI, the tray, a TPM key, OpenSSH and PuTTY logins have all worked against a Linux host running the verifier package.
 
 | Component | Command | State |
 |-----------|---------|-------|
 | Sign-in and PoP tokens | `shoossh login`, `shoossh token` | Works against Entra. SHR binds access tokens to the key; Entra ignores DPoP |
 | SSH certificate | `shoossh ssh-cert` | Works with stock OpenSSH |
 | Host verifier | `shoossh verify` | Works with stock `sshd`. Grants are explicit: an Entra user, by tenant ID and object ID, per Unix account, in the host's config or the user's `~/.shoossh/authorized_identities`. Root is allowed like any other account (unit-tested; the end-to-end test logged in as an ordinary user). The sudo helper for private home folders is untested with sudo |
-| Renewing SSH agent | `shoossh agent` | Works on Linux. The Windows named pipe is untested |
-| Tray app | `shoossh tray` | Works on Linux (StatusNotifierItem). Untested on Windows; not built for macOS |
-| TPM key | `shoossh login --key-store` | Windows only; untested. Falls back to a software key elsewhere |
-| Refresh token | | Kept only in the agent's memory, never on disk. Encrypted in memory with CryptProtectMemory on Windows (untested); the agent is non-dumpable on Linux |
+| Renewing SSH agent | `shoossh agent` | Works on Linux and Windows, including PuTTY through Pageant's pipe |
+| Tray app | `shoossh tray` | Works on Windows and Linux (StatusNotifierItem); not built for macOS |
+| TPM key | `shoossh login --key-store` | Works on Windows. Falls back to a software key elsewhere |
+| Refresh token | | Kept only in the agent's memory, never on disk. Encrypted in memory with CryptProtectMemory on Windows; the agent is non-dumpable on Linux |
 
 Known gaps:
 
 - **Entra doesn't bind the refresh token to the key.** A stolen refresh token can mint tokens for another key. Keeping it only in the agent's memory means there's no file to copy, but malware running as you can still ask the agent for access tokens. See [step 3](#3-get-and-renew-the-api-access-token).
-- **Windows testing:** the TPM calls, CryptProtectMemory, the named pipe and the tray need a first run on Windows.
-- **Packaging:** Debian packages for the verifier (see [step 4](#trying-it-the-shoossh-sign-in-tool)), built but not yet installed on a real host. Nothing yet for Windows (an installer, or a signed binary) or other Linux distributions. No licence has been chosen yet.
+- **`authorized_keys` still works alongside shoossh.** `sshd` checks `~/.ssh/authorized_keys` before it asks the verifier, so a key there logs in without shoossh's grants, roles or log. To make shoossh the only way in, set `AuthorizedKeysFile none`.
+- **Packaging:** Debian packages for the verifier (see [step 4](#trying-it-the-shoossh-sign-in-tool)), and an unsigned Windows MSI. Nothing yet for other Linux distributions, and no code signing. No licence has been chosen yet.
 
 ## Flow
 
@@ -422,5 +424,5 @@ Because the access token is bound to the same key that signs the SSH login:
 
 | Component      | Runs on   | Responsibility                                                                   |
 |----------------|-----------|----------------------------------------------------------------------------------|
-| Agent          | Windows   | TPM key, OIDC sign-in, PoP token renewal, protected refresh-token storage, SSH certificate, SSH agent, tray status UI |
+| Agent          | Windows   | TPM key, OIDC sign-in, PoP token renewal, refresh token held only in memory, SSH certificate, SSH agent, tray status UI |
 | Token verifier | SSH host  | Token validation, key-thumbprint binding, Unix-account mapping                   |
