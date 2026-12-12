@@ -1,8 +1,18 @@
 # shoossh
 
-**Log in to your SSH servers with your Microsoft Entra account, instead of SSH keys.**
+**A zero-trust broker for SSH: your servers trust Microsoft Entra ID, not the computers people connect from.**
 
-People sign in with their normal work account, MFA included, when they log on to their computer. After that, `ssh`, PuTTY and WinSCP just work, and access follows the account: disable someone in Entra, or take away their role, and their SSH access ends with it.
+With shoossh, people log in to SSH servers with their Microsoft Entra account instead of SSH keys. They sign in with their normal work account, MFA included, when they log on to their computer. After that, `ssh`, PuTTY and WinSCP just work, and access follows the account: disable someone in Entra, or take away their role, and their SSH access ends with it.
+
+## Zero trust: the host trusts Entra, not the client
+
+The only trust in shoossh is between the identity provider, Microsoft Entra ID, and the host. Everything in between, including the user's computer and shoossh's own client, only carries messages:
+
+- **The host trusts only what Entra signed.** Each login carries a short-lived pass that Entra signed. The host checks that signature against Entra's published keys, then checks its own list of who may log in as which account. Nothing else counts.
+- **The client isn't trusted.** Anything the user's computer says about itself proves nothing, and the host ignores it. The computer can't grant itself access, pick the accounts it may use, or extend its pass.
+- **A stolen pass is useless.** Entra ties each pass to a key held on the user's computer, and the host checks that the connection is signed by that same key.
+- **Nothing to trust in the middle.** There's no shoossh server, no SSH certificate authority to run and protect, and no secret on the host. Each host decides on its own, from Entra's signature and its own grants.
+- **Every login is checked afresh:** who the person is, whether their pass is current, whether it belongs to this connection's key, whether they hold the roles the host requires, and whether this account is granted to them.
 
 ## Why
 
@@ -26,11 +36,31 @@ Your organisation already manages people in Microsoft Entra ID, with MFA, Condit
 
 ## How it works, briefly
 
+```mermaid
+flowchart LR
+    subgraph PC["Your computer"]
+        T["shoossh tray app<br/>key held in the TPM"]
+        C["ssh, PuTTY, WinSCP"]
+    end
+    E["Microsoft Entra ID<br/>sign-in, MFA, roles"]
+    subgraph SRV["Linux server"]
+        D["OpenSSH server"]
+        V["shoossh verifier<br/>who may log in as which account"]
+    end
+
+    T -- "1 Sign in once" --> E
+    E -- "1 Short-lived pass, tied to the key" --> T
+    T -- "2 Pass, and proof of the key" --> C
+    C -- "2 Connect" --> D
+    D -- "3 Check this login" --> V
+    E == "Trust: only Entra's signature counts" ==> V
+```
+
 1. **On your computer**, the shoossh tray app signs you in to Microsoft once, and keeps a short-lived pass from Entra up to date in the background. It's tied to a key that never leaves your computer.
 2. **When you connect**, your SSH client presents that pass to the server, and proves it holds the key.
 3. **On the server**, shoossh checks the pass with Microsoft's published keys and checks the server's list of who may log in as which account. Then OpenSSH lets you in, or doesn't.
 
-Servers don't contact Microsoft for each login, so logins keep working if Microsoft is briefly unreachable.
+The thick arrow is the only trust in the system. Servers fetch Entra's public signing keys and cache them, but don't contact Microsoft for each login, so logins keep working if Microsoft is briefly unreachable.
 
 ## What setting it up involves
 
