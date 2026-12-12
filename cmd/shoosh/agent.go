@@ -14,7 +14,6 @@ import (
 
 	"github.com/shoossh-org/shoosh/internal/agent"
 	"github.com/shoossh-org/shoosh/internal/entra"
-	"github.com/shoossh-org/shoosh/internal/keystore"
 	"github.com/shoossh-org/shoosh/internal/sshcert"
 	"github.com/spf13/cobra"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -51,7 +50,7 @@ Point ssh at the agent:
 			if err != nil {
 				return err
 			}
-			key, err := keystore.Load(g.keyPath())
+			key, err := openKey(g)
 			if err != nil {
 				return fmt.Errorf("load key (run 'shoosh login' first): %w", err)
 			}

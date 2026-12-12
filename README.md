@@ -9,7 +9,7 @@ Client and server both keep stock OpenSSH. shoosh adds two components:
 - **A TPM-aware Windows SSH agent**
 - **A server-side token verifier**
 
-> **Status:** working prototype. `shoosh` signs in to Entra, gets key-bound access tokens, issues SSH certificates, runs an SSH agent that renews them, and verifies them on the host. On Windows the refresh token is encrypted with DPAPI. The TPM key and the tray app are still to come, and the Windows side hasn't yet been run on Windows.
+> **Status:** working prototype. `shoosh` signs in to Entra, gets key-bound access tokens, issues SSH certificates, runs an SSH agent that renews them, and verifies them on the host. On Windows the key is created in the TPM and the refresh token is encrypted with DPAPI. The tray app is still to come, and the Windows side hasn't yet been run on Windows.
 
 ## Flow
 
@@ -68,7 +68,7 @@ The identity provider is Microsoft Entra ID. The agent is registered in Entra as
 The agent uses Windows CNG and the Microsoft Platform Crypto Provider to create a non-exportable, TPM-backed key. Windows performs signing for the agent, and the TPM protects the private key.
 ([CNG key storage providers](https://learn.microsoft.com/en-us/windows/win32/seccertenroll/cng-key-storage-providers))
 
-The current `shoosh` tool uses a software key in its place, behind the same `crypto.Signer` interface.
+`shoosh login` creates the key in the TPM when there is one (`--key-store auto`, the default), as an ECDSA P-256 key stored per user. Without a TPM, or on Linux and macOS, it falls back to a software key in a file only you can read. `--key-store tpm` insists on the TPM, and `--key-store software` avoids it. If you already have a software key, the next `shoosh login` on a computer with a TPM replaces it with a TPM key and deletes the old key file. `shoosh status` shows where the key is.
 
 ### 2. Sign in once
 
@@ -124,7 +124,7 @@ OpenSSH then checks the normal login signature, which proves possession of that 
 
 ## Trying it: the `shoosh` sign-in tool
 
-The first piece is a command-line tool that runs steps 2 and 3 against Microsoft Entra ID. It uses a software key for now. The key is used only through Go's `crypto.Signer` interface, so a TPM-backed signer can replace it without changing anything else.
+`shoosh` is a command-line tool that runs the whole flow against Microsoft Entra ID. On Windows the key lives in the TPM; elsewhere it's a software key.
 
 ```
 go build ./cmd/shoosh
@@ -158,6 +158,8 @@ shoosh ssh-cert --principal <unix-user>
 The certificate is signed by the shoossh key itself, and carries the access token in a `pop-token@shoossh.org` extension. It expires when the token does, after about an hour, so run the command again for a new one. `ssh -i ~/.ssh/id_shoossh <unix-user>@<host>` presents it, but a host only accepts it once the token verifier is installed there.
 
 shoosh remembers the API scope from the last `login` or `token`, so `--api-scope` can usually be left out.
+
+A TPM key can't be written to a file, so with one `ssh-cert` refuses and you use the agent instead.
 
 **Or run the agent, which renews automatically.** Instead of running `ssh-cert` every hour, run the shoossh SSH agent:
 

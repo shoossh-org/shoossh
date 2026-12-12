@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto"
+	"crypto/ecdsa"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -42,6 +43,9 @@ Run it again for a new certificate when the token expires.`,
 			s, key, prover, err := loadSignedIn(g)
 			if err != nil {
 				return err
+			}
+			if _, ok := key.(*ecdsa.PrivateKey); !ok {
+				return errors.New("the key is in the TPM and can't be written to a file; run 'shoosh agent' instead, which signs SSH logins with it")
 			}
 			principals, err = defaultPrincipals(principals)
 			if err != nil {

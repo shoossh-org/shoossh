@@ -62,23 +62,22 @@ func defaultDir() string {
 	return ".shoosh"
 }
 
-func (g *globalFlags) keyPath() string     { return filepath.Join(g.dir, "pop-key.pem") }
 func (g *globalFlags) sessionPath() string { return filepath.Join(g.dir, "session.json") }
 
-func loadProver(g *globalFlags) (*dpop.Prover, bool, error) {
-	key, created, err := keystore.LoadOrCreate(g.keyPath())
+// openKey opens the existing key: in the TPM, or a software key file.
+func openKey(g *globalFlags) (crypto.Signer, error) {
+	k, err := keystore.Open(g.dir)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	p, err := dpop.NewProver(key)
-	return p, created, err
+	return k.Signer, nil
 }
 
 func newLoginCmd(g *globalFlags) *cobra.Command {
 	var (
-		tenant, clientID, schemeName, prompt string
-		apiScopes                            []string
-		noBrowser, jsonOut, allowUnbound     bool
+		tenant, clientID, schemeName, prompt, keyStore string
+		apiScopes                                      []string
+		noBrowser, jsonOut, allowUnbound               bool
 	)
 	cmd := &cobra.Command{
 		Use:   "login",
@@ -96,13 +95,24 @@ With --api-scope, also runs step 2 and prints the API access token.`,
 			if err != nil {
 				return err
 			}
-			prover, created, err := loadProver(g)
+			store, err := keystore.ParseStore(keyStore)
+			if err != nil {
+				return err
+			}
+			key, created, note, err := keystore.OpenOrCreate(g.dir, store)
+			if err != nil {
+				return err
+			}
+			prover, err := dpop.NewProver(key.Signer)
 			if err != nil {
 				return err
 			}
 			stderr := cmd.ErrOrStderr()
+			if note != "" {
+				fmt.Fprintf(stderr, "Key: %s\n", note)
+			}
 			if created {
-				fmt.Fprintf(stderr, "Created a new key at %s\n", g.keyPath())
+				fmt.Fprintf(stderr, "Created a new key, %s\n", key.Describe())
 			}
 			fmt.Fprintf(stderr, "Key thumbprint: %s\n", prover.Thumbprint())
 
@@ -158,6 +168,7 @@ With --api-scope, also runs step 2 and prints the API access token.`,
 	f.StringVar(&clientID, "client-id", os.Getenv("SHOOSH_CLIENT_ID"), "application (client) ID of the public client app registration")
 	f.StringVar(&schemeName, "scheme", envOr("SHOOSH_SCHEME", "shr"), "proof-of-possession scheme: shr (Entra signed HTTP request) or dpop (RFC 9449)")
 	f.StringVar(&prompt, "prompt", "select_account", "OIDC prompt parameter")
+	f.StringVar(&keyStore, "key-store", envOr("SHOOSH_KEY_STORE", "auto"), "where to keep the key: auto (TPM if available), tpm, or software")
 	f.BoolVar(&noBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
 	addTokenFlags(f, &apiScopes, &jsonOut, &allowUnbound)
 	return cmd
@@ -206,7 +217,7 @@ func loadSignedIn(g *globalFlags) (*session.Session, crypto.Signer, *dpop.Prover
 	} else if err != nil {
 		return nil, nil, nil, err
 	}
-	key, err := keystore.Load(g.keyPath())
+	key, err := openKey(g)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("load key: %w", err)
 	}
@@ -298,10 +309,12 @@ func newStatusCmd(g *globalFlags) *cobra.Command {
 			fmt.Fprintf(out, "Key thumbprint: %s\n", s.KeyThumbprint)
 			fmt.Fprintf(out, "Refresh token:  %s\n", session.Describe(s.Protection))
 			fmt.Fprintf(out, "Signed in at:   %s\n", s.SignedInAt.Local().Format(time.RFC1123))
-			if key, err := keystore.Load(g.keyPath()); err != nil {
+			if key, err := keystore.Open(g.dir); err != nil {
 				fmt.Fprintf(out, "Key:            unavailable (%v)\n", err)
-			} else if p, err := dpop.NewProver(key); err == nil && p.Thumbprint() != s.KeyThumbprint {
+			} else if p, err := dpop.NewProver(key.Signer); err == nil && p.Thumbprint() != s.KeyThumbprint {
 				fmt.Fprintln(out, "Key:            changed since sign-in; run 'shoosh login' again")
+			} else {
+				fmt.Fprintf(out, "Key:            %s\n", key.Describe())
 			}
 			printAgentStatus(out, g)
 			return nil
