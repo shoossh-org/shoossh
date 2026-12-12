@@ -10,8 +10,8 @@ import (
 )
 
 // The icon is a disc in the state's colour with a white swoosh, the same
-// swoosh as the sign-in page, or an exclamation mark when the user must act. It is drawn in code, so there are no image
-// files to keep in step.
+// mark as the sign-in page, or an exclamation mark when the user must act.
+// It is drawn in code, so there are no image files to keep in step.
 
 var kindColours = [...]color.NRGBA{
 	KindOK:        {0x2e, 0x9e, 0x5b, 0xff}, // green
@@ -68,35 +68,53 @@ func inExclamation(x, y float64) bool {
 	return math.Hypot(x-0.5, y-cy) <= halfWidth || math.Hypot(x-0.5, y-0.75) <= 0.08
 }
 
-// inSwoosh reports whether (x, y), in unit coordinates, is on the swoosh: a
-// quadratic Bézier stroke that thickens from its tail to its tip.
-func inSwoosh(x, y float64) bool {
-	const steps = 48
-	p0 := [2]float64{0.20, 0.55}
-	p1 := [2]float64{0.42, 0.88}
-	p2 := [2]float64{0.80, 0.27}
-	at := func(t float64) (float64, float64) {
-		u := 1 - t
-		return u*u*p0[0] + 2*u*t*p1[0] + t*t*p2[0], u*u*p0[1] + 2*u*t*p1[1] + t*t*p2[1]
-	}
-	ax, ay := at(0)
-	for i := 1; i <= steps; i++ {
+// The mark, the same brush-stroke tick as the sign-in page: a short
+// straight arm into the corner, then a long, gently curved arm out to the
+// tip. Points are in the page's 200×120 viewBox, mapped onto the disc by
+// markToUnit. corner is the index of the corner point.
+var swooshPath, corner = func() ([][2]float64, int) {
+	a, b := [2]float64{60, 60}, [2]float64{86, 88}
+	c := [3][2]float64{{102, 68}, {124, 38}, {154, 20}}
+	pts := [][2]float64{markToUnit(a[0], a[1])}
+	const steps = 24
+	for i := 0; i <= steps; i++ {
 		t := float64(i) / steps
-		bx, by := at(t)
-		// Distance from the point to segment a-b.
-		dx, dy := bx-ax, by-ay
-		h := ((x-ax)*dx + (y-ay)*dy) / (dx*dx + dy*dy)
-		h = math.Max(0, math.Min(1, h))
-		d := math.Hypot(x-(ax+h*dx), y-(ay+h*dy))
-		tt := (float64(i-1) + h) / steps
-		halfWidth := 0.03 + 0.06*math.Sin(math.Pi*0.5*tt) // thin tail, thick tip
-		if tt > 0.9 {
-			halfWidth *= (1-tt)/0.1*0.6 + 0.4 // round off the tip
+		u := 1 - t
+		pts = append(pts, markToUnit(
+			u*u*u*b[0]+3*u*u*t*c[0][0]+3*u*t*t*c[1][0]+t*t*t*c[2][0],
+			u*u*u*b[1]+3*u*u*t*c[0][1]+3*u*t*t*c[1][1]+t*t*t*c[2][1]))
+	}
+	return pts, 1
+}()
+
+// markToUnit maps the page's tick (x 57–156, y 18–96) to the middle of the
+// unit square, leaving room for the disc's edge.
+func markToUnit(x, y float64) [2]float64 {
+	const scale = 0.58 / 100
+	return [2]float64{0.5 + (x-106)*scale, 0.5 + (y-58)*scale + 0.01}
+}
+
+// inSwoosh reports whether (x, y), in unit coordinates, is on the tick. As
+// on the page it is fullest at the corner, narrower where it starts, and
+// tapers along the long arm; the tip stays wide enough to see at 16 pixels.
+func inSwoosh(x, y float64) bool {
+	const start, full, tip = 0.045, 0.078, 0.03 // half widths
+	last := len(swooshPath) - 1
+	for i := 1; i < len(swooshPath); i++ {
+		a, b := swooshPath[i-1], swooshPath[i]
+		dx, dy := b[0]-a[0], b[1]-a[1]
+		h := math.Max(0, math.Min(1, ((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy)))
+		d := math.Hypot(x-(a[0]+h*dx), y-(a[1]+h*dy))
+		var halfWidth float64
+		if i <= corner {
+			halfWidth = start + (full-start)*h
+		} else {
+			t := (float64(i-1-corner) + h) / float64(last-corner) // 0 at the corner, 1 at the tip
+			halfWidth = tip + (full-tip)*math.Pow(1-t, 1.3)
 		}
 		if d <= halfWidth {
 			return true
 		}
-		ax, ay = bx, by
 	}
 	return false
 }

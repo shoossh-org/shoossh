@@ -12,7 +12,6 @@
     --muted: #5d6475;
     --swoosh-a: #5b8cff;
     --swoosh-b: #9f6bff;
-    --tick: #1fae6b;
     --shadow: 0 10px 40px rgba(27, 31, 42, 0.10);
   }
   @media (prefers-color-scheme: dark) {
@@ -23,7 +22,6 @@
       --muted: #9aa1b4;
       --swoosh-a: #6f9bff;
       --swoosh-b: #b48bff;
-      --tick: #3fd18d;
       --shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
     }
   }
@@ -47,44 +45,41 @@
     text-align: center;
     animation: rise 600ms cubic-bezier(.2, .8, .2, 1) both;
   }
-  .mark { width: 200px; height: 120px; margin: 0 auto 8px; display: block; overflow: visible; }
+  .mark { width: 220px; height: 132px; margin: 0 auto 6px; display: block; overflow: visible; }
+  .mark .art { transform-origin: 100px 58px; transform-box: view-box; animation: settle 700ms cubic-bezier(.3, 1.6, .5, 1) 1000ms both; }
 
-  /* The swoosh: a long arc that sweeps in from the left, then fades to a trail. */
-  .swoosh {
+  /* A brush-stroke tick: thin where it starts, fullest at the corner,
+     tapering to a fine point. It's a filled shape, revealed by a mask that
+     follows its centre line; pathLength="1" keeps that reveal at an even
+     pace along the whole stroke. */
+  .ink { fill: url(#swooshGradient); }
+  .ink.glow { opacity: .35; filter: url(#soften); }
+  .reveal {
     fill: none;
-    stroke: url(#swooshGradient);
-    stroke-width: 9;
-    stroke-linecap: round;
-    stroke-dasharray: 260;
-    stroke-dashoffset: 260;
-    animation: sweep 900ms cubic-bezier(.65, 0, .35, 1) 150ms forwards;
-  }
-  .swoosh.trail {
-    stroke-width: 3;
-    opacity: .35;
-    animation-delay: 230ms;
-  }
-  /* The tick that the swoosh lands on. */
-  .tick {
-    fill: none;
-    stroke: var(--tick);
-    stroke-width: 9;
+    stroke: #fff;
+    stroke-width: 26;
     stroke-linecap: round;
     stroke-linejoin: round;
-    stroke-dasharray: 80;
-    stroke-dashoffset: 80;
-    animation: draw 380ms ease-out 900ms forwards;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: draw 800ms cubic-bezier(.55, 0, .25, 1) 250ms forwards;
   }
-  .puff { fill: var(--swoosh-b); opacity: 0; transform-origin: center; transform-box: fill-box; }
-  .puff.p1 { animation: puff 700ms ease-out 980ms forwards; }
-  .puff.p2 { animation: puff 700ms ease-out 1040ms forwards; fill: var(--swoosh-a); }
-  .puff.p3 { animation: puff 700ms ease-out 1100ms forwards; }
+  /* A ring that spreads from the tip as the stroke lands. */
+  .ring {
+    fill: none;
+    stroke: var(--swoosh-b);
+    stroke-width: 2;
+    opacity: 0;
+    transform-origin: 148px 23px;
+    transform-box: view-box;
+    animation: ring 750ms ease-out 1000ms forwards;
+  }
 
   h1 {
     margin: 4px 0 6px;
     font-size: 1.6rem;
     letter-spacing: -0.01em;
-    animation: fade 500ms ease-out 1000ms both;
+    animation: fade 500ms ease-out 950ms both;
   }
   p {
     margin: 0;
@@ -98,7 +93,7 @@
     text-transform: lowercase;
     color: var(--muted);
     opacity: .7;
-    animation: fade 500ms ease-out 1300ms both;
+    animation: fade 500ms ease-out 1250ms both;
   }
   .brand b {
     background: linear-gradient(90deg, var(--swoosh-a), var(--swoosh-b));
@@ -107,20 +102,16 @@
     color: transparent;
   }
 
-  @keyframes sweep { to { stroke-dashoffset: 0; } }
-  @keyframes draw  { to { stroke-dashoffset: 0; } }
-  @keyframes rise  { from { opacity: 0; transform: translateY(14px) scale(.98); } }
-  @keyframes fade  { from { opacity: 0; transform: translateY(6px); } }
-  @keyframes puff {
-    0%   { opacity: 0;   transform: translate(0, 0) scale(.4); }
-    30%  { opacity: .8; }
-    100% { opacity: 0;   transform: translate(var(--dx), var(--dy)) scale(1.2); }
-  }
+  @keyframes draw   { to { stroke-dashoffset: 0; } }
+  @keyframes settle { 0% { transform: scale(1); } 40% { transform: scale(1.045); } 100% { transform: scale(1); } }
+  @keyframes ring   { 0% { opacity: .55; transform: scale(.2); } 100% { opacity: 0; transform: scale(1.6); } }
+  @keyframes rise   { from { opacity: 0; transform: translateY(14px) scale(.98); } }
+  @keyframes fade   { from { opacity: 0; transform: translateY(6px); } }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; }
-    .swoosh, .tick { stroke-dashoffset: 0; }
-    .puff { display: none; }
+    .reveal { stroke-dashoffset: 0; }
+    .ring { display: none; }
   }
 </style>
 </head>
@@ -128,18 +119,31 @@
   <main class="card" role="main">
     <svg class="mark" viewBox="0 0 200 120" aria-hidden="true">
       <defs>
-        <linearGradient id="swooshGradient" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stop-color="var(--swoosh-a)" stop-opacity="0"/>
-          <stop offset=".35" stop-color="var(--swoosh-a)"/>
+        <linearGradient id="swooshGradient" gradientUnits="userSpaceOnUse" x1="56" y1="96" x2="156" y2="18">
+          <stop offset="0" stop-color="var(--swoosh-a)"/>
           <stop offset="1" stop-color="var(--swoosh-b)"/>
         </linearGradient>
+        <filter id="soften" x="-30%" y="-30%" width="160%" height="160%">
+          <feGaussianBlur stdDeviation="4"/>
+        </filter>
+        <g id="tick">
+          <path d="M57.7 62.2 L60.2 66.3 L62.8 70.4 L65.5 74.5 L68.2 78.5 L71 82.4 L73.9 86.2 L77 89.9 L80.1 93.4 L91.9 82.6 L88.5 79.1 L85.1 75.8 L81.5 72.6 L77.8 69.5 L74 66.5 L70.2 63.6 L66.3 60.7 L62.3 57.8Z"/>
+          <path d="M92.2 93 L93.6 90.9 L94.9 88.8 L96.3 86.6 L97.7 84.4 L99.2 82.1 L100.7 79.9 L102.2 77.5 L103.8 75.2 L105.4 72.8 L107 70.5 L108.7 68.1 L110.4 65.7 L112.2 63.3 L114 60.8 L115.9 58.4 L117.8 56 L119.7 53.6 L121.7 51.2 L123.7 48.8 L125.8 46.5 L127.9 44.1 L130.1 41.8 L132.3 39.5 L134.6 37.3 L136.9 35.1 L139.3 32.9 L141.7 30.8 L144.2 28.8 L146.8 26.8 L149.3 24.8 L152 23 L154.7 21.2 L153.3 18.8 L150.4 20.5 L147.6 22.2 L144.8 24 L142 25.8 L139.3 27.7 L136.6 29.6 L134 31.5 L131.3 33.5 L128.8 35.6 L126.2 37.6 L123.7 39.7 L121.2 41.8 L118.8 44 L116.4 46.1 L114.1 48.3 L111.7 50.5 L109.5 52.7 L107.2 54.9 L105 57 L102.8 59.2 L100.7 61.4 L98.6 63.5 L96.6 65.6 L94.5 67.7 L92.6 69.8 L90.6 71.8 L88.7 73.8 L86.8 75.8 L85 77.7 L83.2 79.5 L81.5 81.3 L79.8 83Z"/>
+          <circle cx="60" cy="60" r="3.2"/>
+          <circle cx="86" cy="88" r="8"/>
+          <circle cx="154" cy="20" r="1.4"/>
+        </g>
+        <mask id="drawn" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="120">
+          <path class="reveal" pathLength="1" d="M60 60 L86 88 C102 68 124 38 154 20"/>
+        </mask>
       </defs>
-      <path class="swoosh trail" d="M8 92 C 50 118, 100 112, 120 80"/>
-      <path class="swoosh" d="M8 84 C 52 112, 102 104, 118 70"/>
-      <path class="tick" d="M126 62 L 144 80 L 186 30"/>
-      <circle class="puff p1" cx="186" cy="30" r="4" style="--dx: 14px; --dy: -12px"/>
-      <circle class="puff p2" cx="186" cy="30" r="3" style="--dx: 18px; --dy: 4px"/>
-      <circle class="puff p3" cx="186" cy="30" r="2.5" style="--dx: 4px; --dy: -18px"/>
+      <g class="art">
+        <g transform="translate(-6 3)" mask="url(#drawn)">
+          <use class="ink glow" href="#tick"/>
+          <use class="ink" href="#tick"/>
+        </g>
+        <circle class="ring" cx="148" cy="23" r="12"/>
+      </g>
     </svg>
     <h1>You're signed in</h1>
     <p>You can close this window and head back to the terminal.</p>
