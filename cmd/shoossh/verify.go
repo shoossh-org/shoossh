@@ -24,12 +24,16 @@ func newVerifyCmd() *cobra.Command {
 		Long: `Check a shoossh SSH certificate offered for a login. sshd runs this as its
 AuthorizedKeysCommand; add to sshd_config:
 
-    AuthorizedKeysCommand /usr/local/bin/shoossh verify %u %k %t
+    AuthorizedKeysCommand /usr/bin/shoossh verify %u %k %t
     AuthorizedKeysCommandUser shoossh
 
 For a certificate whose Entra token is valid, bound to the certificate's key
-and allowed by the policy to log in as <user>, it prints a cert-authority line
-for sshd. Otherwise it prints nothing. Decisions are logged to stderr and to
+and granted a login as <user>, it prints a cert-authority line for sshd.
+
+Grants name an Entra user by tenant ID and object ID: allow lines in the
+configuration, and the user's own ~/.shoossh/authorized_identities. The
+verifier never runs as root; it reads private home directories through the
+small shoossh-read-identities helper, which sudo lets the shoossh user run. Otherwise it prints nothing. Decisions are logged to stderr and to
 the log file named in the configuration.
 
 With --check-config, it only reads the configuration and reports any error.`,
@@ -49,9 +53,24 @@ With --check-config, it only reads the configuration and reports any error.`,
 				return nil
 			}
 			user, keyB64, keyType := args[0], args[1], args[2]
+			if !strings.HasSuffix(keyType, "-cert-v01@openssh.com") {
+				return nil // not a shoossh certificate: let sshd try its other key sources
+			}
 			logger := verifyLogger(cmd.ErrOrStderr(), cfg.LogPath)
+			if os.Geteuid() == 0 {
+				// Nothing here needs root; reading private home
+				// directories is the helper's job.
+				logger.Printf("DENY user=%s: the verifier must not run as root; set AuthorizedKeysCommandUser shoossh", user)
+				return errors.New("denied")
+			}
 
-			res, err := verify.New(cfg).Check(cmd.Context(), user, keyType, keyB64)
+			v := verify.New(cfg)
+			var notes []string
+			v.UserRules, notes = userRules(cmd.Context(), cfg, user)
+			for _, n := range notes {
+				logger.Printf("user=%s %s", user, n)
+			}
+			res, err := v.Check(cmd.Context(), user, keyType, keyB64)
 			switch {
 			case errors.Is(err, verify.ErrNotShoossh):
 				return nil // not ours: let sshd try its other key sources
@@ -59,8 +78,11 @@ With --check-config, it only reads the configuration and reports any error.`,
 				logger.Printf("DENY user=%s: %v", user, err)
 				return errors.New("denied")
 			}
-			logger.Printf("ALLOW user=%s identity=%s oid=%s rule=%s token_expires=%s",
-				res.User, res.Identity, res.OID, res.Rule, res.Expires.UTC().Format(time.RFC3339))
+			if res.Note != "" {
+				logger.Printf("NOTE user=%s identity=%s: %s", res.User, res.Identity, res.Note)
+			}
+			logger.Printf("ALLOW user=%s identity=%s upn=%s rule=%q token_expires=%s",
+				res.User, res.Identity, res.Name, res.Rule, res.Expires.UTC().Format(time.RFC3339))
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), res.Line)
 			return err
 		},
@@ -82,10 +104,20 @@ func printConfigSummary(out io.Writer, path string, c *verify.Config) {
 		fmt.Fprintf(out, "  requires one of the roles: %s\n", strings.Join(c.RequireRoles, ", "))
 	}
 	if len(c.Allow) == 0 {
-		fmt.Fprintln(out, "  allow:      none yet, so nobody can log in with shoossh")
+		fmt.Fprintln(out, "  allow:      none in this file")
 	}
 	for _, r := range c.Allow {
-		fmt.Fprintf(out, "  allow:      %s as %s\n", r.Identity, r.Principal)
+		fmt.Fprintf(out, "  allow:      %s (%s) as %s\n", r.Identity, r.UPN, r.Principal)
+	}
+	if len(c.UPNChangeRoles) > 0 {
+		fmt.Fprintf(out, "  UPN check:  on; tokens with the role %s may log in with a changed UPN\n", strings.Join(c.UPNChangeRoles, " or "))
+	} else {
+		fmt.Fprintln(out, "  UPN check:  on, with no upn_change_role to relax it")
+	}
+	if c.AuthorizedIdentities {
+		fmt.Fprintf(out, "  per-user:   ~/.shoossh/authorized_identities, read through sudo %s\n", c.IdentitiesHelper)
+	} else {
+		fmt.Fprintln(out, "  per-user:   off")
 	}
 }
 

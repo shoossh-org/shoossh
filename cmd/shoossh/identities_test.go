@@ -1,0 +1,90 @@
+//go:build unix
+
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/shoossh-org/shoossh/internal/verify"
+)
+
+const (
+	tid = "aaaaaaaa-1111-4111-8111-111111111111"
+	oid = "cccccccc-3333-4333-8333-333333333333"
+)
+
+// fakeSudo installs a sudo that runs its command directly, and a helper
+// script with the given body.
+func fakeSudo(t *testing.T, helperBody string) *verify.Config {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	old := sudo
+	sudo = write("sudo", `[ "$1" = -n ] && [ "$2" = -- ] || exit 1; shift 2; exec "$@"`+"\n")
+	t.Cleanup(func() { sudo = old })
+	return &verify.Config{AuthorizedIdentities: true, IdentitiesHelper: write("helper", helperBody)}
+}
+
+func TestUserRulesFromHelper(t *testing.T) {
+	cfg := fakeSudo(t, `[ "$1" = alice ] || exit 3
+echo "`+tid+`:`+oid+` alice@example.com /home/alice/.shoossh/authorized_identities:2"
+echo "root:x:0:0:root:/root:/bin/bash"
+echo "`+strings.ToUpper(tid)+`:not-a-guid a@b /x:1"
+echo "`+tid+`:`+oid+` /x:1"
+echo "/home/alice/.shoossh/authorized_identities:4 is not <tenant-id>:<object-id>; skipped" >&2
+`)
+	rules, notes := userRules(context.Background(), cfg, "alice")
+	if len(rules) != 1 || rules[0].Identity.String() != tid+":"+oid || rules[0].UPN != "alice@example.com" || rules[0].Source != "/home/alice/.shoossh/authorized_identities:2" {
+		t.Errorf("rules = %+v", rules)
+	}
+	// Anything that isn't an identity is dropped, and never logged.
+	for _, n := range notes {
+		if strings.Contains(n, "root:x") {
+			t.Errorf("note shows helper output: %q", n)
+		}
+	}
+	if len(notes) != 4 {
+		t.Errorf("notes = %q", notes)
+	}
+}
+
+// When the helper, running as root, says the file is unsafe, the verifier
+// doesn't second-guess it by reading the file itself.
+func TestHelperRefusalIsFinal(t *testing.T) {
+	cfg := fakeSudo(t, `echo "/home/claude/.shoossh is writable by group or others" >&2; exit 3`+"\n")
+	rules, notes := userRules(context.Background(), cfg, os.Getenv("USER"))
+	if rules != nil || len(notes) != 1 || strings.Contains(notes[0], "directly") {
+		t.Errorf("rules %v, notes %q", rules, notes)
+	}
+}
+
+// If sudo itself fails, the verifier falls back to reading the file, and
+// says so.
+func TestSudoFailureFallsBack(t *testing.T) {
+	cfg := fakeSudo(t, "exit 0\n")
+	sudo = filepath.Join(filepath.Dir(sudo), "helper-that-fails")
+	os.WriteFile(sudo, []byte("#!/bin/sh\necho 'sudo: a password is required' >&2\nexit 1\n"), 0o755)
+	_, notes := userRules(context.Background(), cfg, "no-such-user-shoossh")
+	joined := strings.Join(notes, "\n")
+	if !strings.Contains(joined, "Reading the file directly") || !strings.Contains(joined, "no such user") {
+		t.Errorf("notes = %q", notes)
+	}
+}
+
+func TestUserRulesOff(t *testing.T) {
+	cfg := fakeSudo(t, "echo "+tid+":"+oid+" a@b x:1\n")
+	cfg.AuthorizedIdentities = false
+	if rules, notes := userRules(context.Background(), cfg, "alice"); rules != nil || notes != nil {
+		t.Errorf("off: %v %v", rules, notes)
+	}
+}

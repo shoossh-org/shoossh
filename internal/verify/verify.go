@@ -45,6 +45,9 @@ type Verifier struct {
 	Config *Config
 	Keys   *KeySource
 	Now    func() time.Time
+	// UserRules are the identities from the authorized_identities file of
+	// the user being logged in as, read by the caller.
+	UserRules []UserRule
 }
 
 // New returns a Verifier for cfg.
@@ -57,12 +60,15 @@ type Result struct {
 	// Line is the authorized_keys line for sshd.
 	Line     string
 	User     string
-	Identity string // the token's user, for logs
-	OID      string
+	Identity Identity
+	Name     string // the token's UPN: checked against the grant's, never a grant itself
 	Expires  time.Time
-	// Rule is the allow rule's identity that let the user in, such as
-	// role:SSH.Admin, for the log.
+	// Rule says which grant let the user in, for the log: the config's
+	// allow line, or file:line of the user's authorized_identities.
 	Rule string
+	// Note is set when the UPN didn't match but an upn_change_role let the
+	// user in anyway, for the log.
+	Note string
 }
 
 // Claims are the access token claims the verifier uses. Entra v1 and v2
@@ -127,25 +133,34 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 		return nil, errors.New("token is not bound to the certificate's key (cnf mismatch)")
 	}
 
-	identity := firstNonEmpty(claims.UPN, claims.PreferredUsername, claims.UniqueName, claims.ObjectID)
+	id := identityOf(claims)
+	if id.Object == "" {
+		return nil, errors.New("token has no oid claim")
+	}
+	name := firstNonEmpty(claims.UPN, claims.PreferredUsername, claims.UniqueName)
+	identity := id.String()
+	if name != "" {
+		identity += " (" + name + ")"
+	}
 	if req := v.Config.RequireRoles; len(req) > 0 && !slices.ContainsFunc(req, func(r string) bool {
 		return slices.Contains(claims.Roles, r)
 	}) {
 		return nil, fmt.Errorf("%s doesn't hold a role this host requires (%s); token roles: %s",
 			identity, strings.Join(req, " or "), describeRoles(claims.Roles))
 	}
-	rule, ok := v.allowed(user, claims)
-	if !ok {
-		return nil, fmt.Errorf("policy does not allow %s to log in as %s (token roles: %s)", identity, user, describeRoles(claims.Roles))
+	rule, note, err := v.allowed(user, claims, name)
+	if err != nil {
+		return nil, err
 	}
 	keyLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert.Key)))
 	return &Result{
 		Line:     fmt.Sprintf("cert-authority,principals=%q %s", user, keyLine),
 		User:     user,
-		Identity: identity,
-		OID:      claims.ObjectID,
+		Identity: id,
+		Name:     name,
 		Expires:  time.Unix(claims.Expiry, 0),
 		Rule:     rule,
+		Note:     note,
 	}, nil
 }
 
@@ -201,29 +216,67 @@ func (v *Verifier) verifyToken(ctx context.Context, token string) (*Claims, erro
 	return &c, nil
 }
 
-// allowed returns the identity of the first allow rule that lets the token's
-// user log in as user.
-func (v *Verifier) allowed(user string, c *Claims) (string, bool) {
+// grant is an allow line or a line of the user's file, for matching.
+type grant struct {
+	id     Identity
+	upn    string
+	source string
+}
+
+// allowed returns the grant that lets the token's identity log in as user:
+// an allow line of the configuration, or a line of the user's own
+// authorized_identities file. The tenant ID and object ID must match, and
+// so must the UPN, unless the token holds an upn_change_role. note says
+// when a role let a mismatched UPN through.
+func (v *Verifier) allowed(user string, c *Claims, upn string) (rule, note string, err error) {
+	id := identityOf(c)
+	var grants []grant
 	for _, r := range v.Config.Allow {
-		if r.Principal != user {
+		if r.Principal == user {
+			grants = append(grants, grant{r.Identity, r.UPN, "allow " + user + " " + r.Identity.String() + " " + r.UPN})
+		}
+	}
+	for _, r := range v.UserRules {
+		grants = append(grants, grant{r.Identity, r.UPN, r.Source})
+	}
+	var renamed *grant
+	for i, g := range grants {
+		if g.id != id {
 			continue
 		}
-		if oid, ok := strings.CutPrefix(r.Identity, "oid:"); ok {
-			if c.ObjectID != "" && strings.EqualFold(oid, c.ObjectID) {
-				return r.Identity, true
-			}
-			continue
+		if upn != "" && strings.EqualFold(g.upn, upn) {
+			return g.source, "", nil
 		}
-		if role, ok := strings.CutPrefix(r.Identity, "role:"); ok {
-			if slices.Contains(c.Roles, role) { // exact: role values are case-sensitive
-				return r.Identity, true
-			}
-			continue
+		if renamed == nil {
+			renamed = &grants[i]
 		}
-		for _, name := range []string{c.UPN, c.PreferredUsername, c.UniqueName} {
-			if name != "" && strings.EqualFold(name, r.Identity) {
-				return r.Identity, true
-			}
+	}
+	shown := id.String()
+	if upn != "" {
+		shown += " (" + upn + ")"
+	}
+	if renamed == nil {
+		return "", "", fmt.Errorf("no grant lets %s log in as %s", shown, user)
+	}
+	got := upn
+	if got == "" {
+		got = "none"
+	}
+	if role, ok := heldRole(c, v.Config.UPNChangeRoles); ok {
+		return renamed.source, fmt.Sprintf("UPN %s doesn't match the grant's %s; allowed by the %s role", got, renamed.upn, role), nil
+	}
+	err = fmt.Errorf("%s matches %s, but the token's UPN is %s, not %s. Update the grant", shown, renamed.source, got, renamed.upn)
+	if len(v.Config.UPNChangeRoles) > 0 {
+		err = fmt.Errorf("%w, or assign the user the %s role in Entra meanwhile", err, strings.Join(v.Config.UPNChangeRoles, " or "))
+	}
+	return "", "", err
+}
+
+// heldRole returns the first of roles the token holds.
+func heldRole(c *Claims, roles []string) (string, bool) {
+	for _, r := range roles {
+		if slices.Contains(c.Roles, r) {
+			return r, true
 		}
 	}
 	return "", false

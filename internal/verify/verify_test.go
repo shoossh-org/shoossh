@@ -23,11 +23,11 @@ import (
 )
 
 const (
-	tenant   = "9258c57c-a883-43a3-92b5-fc7759c2d910"
-	apiURI   = "api://d0da34b4-4394-4570-a2e8-d9b32a55786e"
-	apiID    = "d0da34b4-4394-4570-a2e8-d9b32a55786e"
-	clientID = "d0da34b4-4394-4570-a2e8-d9b32a55786e"
-	userOID  = "b4fb2217-022d-46c5-8f73-bdad82fdf344"
+	tenant   = "aaaaaaaa-1111-4111-8111-111111111111"
+	apiURI   = "api://bbbbbbbb-2222-4222-8222-222222222222"
+	apiID    = "bbbbbbbb-2222-4222-8222-222222222222"
+	clientID = "bbbbbbbb-2222-4222-8222-222222222222"
+	userOID  = "cccccccc-3333-4333-8333-333333333333"
 	userUPN  = "David.Cureton@example.com"
 )
 
@@ -62,8 +62,8 @@ func newFixture(t *testing.T, extraConfig string) *fixture {
 tenant   ` + tenant + `
 audience ` + apiURI + `   # v1 tokens
 audience ` + apiID + `    # v2 tokens
-allow    root   ` + userUPN + `
-allow    claude oid:` + userOID + `
+allow    root   ` + strings.ToUpper(tenant+":"+userOID) + ` ` + userUPN + `   # case doesn't matter
+allow    claude ` + tenant + ":" + userOID + ` ` + userUPN + `
 jwks_uri ` + f.jwks.URL + `
 cache    ` + t.TempDir() + `
 ` + extraConfig))
@@ -118,7 +118,7 @@ func (f *fixture) check(user string, claims map[string]any) (*Result, error) {
 	return f.v.Check(context.Background(), user, typ, k)
 }
 
-func TestAllowsV1TokenAsRootByUPN(t *testing.T) {
+func TestAllowsV1TokenAsRoot(t *testing.T) {
 	f := newFixture(t, "")
 	res, err := f.check("root", f.v1Claims())
 	if err != nil {
@@ -129,8 +129,11 @@ func TestAllowsV1TokenAsRootByUPN(t *testing.T) {
 	if res.Line != want {
 		t.Errorf("line =\n%s\nwant\n%s", res.Line, want)
 	}
-	if res.OID != userOID {
-		t.Errorf("oid = %q", res.OID)
+	if res.Identity != (Identity{Tenant: tenant, Object: userOID}) || res.Name != "david.cureton@example.com" {
+		t.Errorf("identity = %v, name %q", res.Identity, res.Name)
+	}
+	if res.Rule != "allow root "+tenant+":"+userOID+" "+userUPN || res.Note != "" {
+		t.Errorf("rule = %q", res.Rule)
 	}
 }
 
@@ -143,7 +146,7 @@ func TestAllowsV2TokenByOID(t *testing.T) {
 	delete(c, "upn")
 	delete(c, "appid")
 	c["azp"] = clientID
-	c["preferred_username"] = "someone@example.com"
+	c["preferred_username"] = "DAVID.CURETON@example.com" // v2 tokens have no upn by default
 	if _, err := f.check("claude", c); err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -162,8 +165,9 @@ func TestDenials(t *testing.T) {
 		config string
 		want   string
 	}{
-		{name: "user not in policy", user: "bob", want: "policy does not allow"},
-		{name: "upn allowed only for root", user: "claude", mutate: func(c map[string]any) { c["oid"] = "00000000-0000-0000-0000-000000000000" }, want: "policy does not allow"},
+		{name: "user not in policy", user: "bob", want: "no grant"},
+		{name: "same name, other object", user: "root", mutate: func(c map[string]any) { c["oid"] = "00000000-0000-0000-0000-000000000000" }, want: "no grant"},
+		{name: "no oid", user: "root", mutate: func(c map[string]any) { delete(c, "oid") }, want: "no oid"},
 		{name: "token bound to another key", user: "root", mutate: func(c map[string]any) { c["cnf"] = map[string]string{"kid": strangerThumb} }, want: "cnf mismatch"},
 		{name: "unbound bearer token", user: "root", mutate: func(c map[string]any) { delete(c, "cnf") }, want: "cnf mismatch"},
 		{name: "forged signature", user: "root", signer: otherKey, want: "signature"},
@@ -264,50 +268,10 @@ func mustSSHKey(t *testing.T, k *ecdsa.PrivateKey) ssh.PublicKey {
 	return p
 }
 
-// An allow rule can name an app role instead of a user.
-func TestAllowByRole(t *testing.T) {
-	f := newFixture(t, "allow deploy role:SSH.Deploy\n")
-	c := f.v1Claims()
-	c["upn"], c["oid"] = "someone.else@example.com", "00000000-0000-0000-0000-000000000001"
-
-	if _, err := f.check("deploy", c); err == nil || !strings.Contains(err.Error(), "token roles: none") {
-		t.Errorf("without the role: err = %v", err)
-	}
-	c["roles"] = []string{"SSH.Other", "SSH.Deploy"}
-	res, err := f.check("deploy", c)
-	if err != nil {
-		t.Fatalf("with the role: %v", err)
-	}
-	if res.Rule != "role:SSH.Deploy" {
-		t.Errorf("rule = %q", res.Rule)
-	}
-	// Role values are case-sensitive, as Entra issues them.
-	c["roles"] = []string{"ssh.deploy"}
-	if _, err := f.check("deploy", c); err == nil {
-		t.Error("matched a role in the wrong case")
-	}
-	// The role lets its holders in as that account only.
-	c["roles"] = []string{"SSH.Deploy"}
-	if _, err := f.check("root", c); err == nil {
-		t.Error("the deploy role let someone in as root")
-	}
-}
-
-// Root can be granted by role, like any account.
-func TestRootByRole(t *testing.T) {
-	f := newFixture(t, "allow root role:SSH.Admin\n")
-	c := f.v1Claims()
-	c["upn"], c["oid"] = "admin@example.com", "00000000-0000-0000-0000-000000000002"
-	c["roles"] = []string{"SSH.Admin"}
-	if res, err := f.check("root", c); err != nil || res.User != "root" {
-		t.Fatalf("root by role: %v, %v", res, err)
-	}
-}
-
 // require_role gates the whole host, on top of the allow rules.
 func TestRequireRole(t *testing.T) {
 	f := newFixture(t, "require_role SSH.Prod\nrequire_role SSH.Breakglass\n")
-	c := f.v1Claims() // allowed as root by UPN, but has no roles
+	c := f.v1Claims() // granted root, but has no roles
 
 	_, err := f.check("root", c)
 	if err == nil || !strings.Contains(err.Error(), "SSH.Prod or SSH.Breakglass") {
@@ -323,27 +287,106 @@ func TestRequireRole(t *testing.T) {
 	}
 }
 
-// v2 tokens carry roles in the same claim.
-func TestRoleInV2Token(t *testing.T) {
-	f := newFixture(t, "allow ops role:SSH.Ops\n")
-	c := f.v1Claims()
-	delete(c, "upn")
-	c["iss"] = "https://login.microsoftonline.com/" + tenant + "/v2.0"
-	c["aud"], c["ver"], c["azp"] = apiID, "2.0", clientID
-	delete(c, "appid")
-	c["roles"] = []string{"SSH.Ops"}
-	if _, err := f.check("ops", c); err != nil {
-		t.Errorf("v2 token with role: %v", err)
+// Only <tenant-id>:<object-id> can grant a login: names and roles are
+// refused, and so is a tenant this verifier doesn't accept.
+func TestGrantsMustBeExplicit(t *testing.T) {
+	base := "tenant " + tenant + "\naudience " + apiURI + "\n"
+	for _, bad := range []string{
+		"allow root " + userUPN,
+		"allow root role:SSH.Admin " + userUPN,
+		"allow root oid:" + userOID + " " + userUPN,
+		"allow root " + userOID + " " + userUPN,
+		"allow root " + tenant + ":not-a-guid " + userUPN,
+		"allow root 11111111-1111-1111-1111-111111111111:" + userOID + " " + userUPN, // another tenant
+		"allow root " + tenant + ":" + userOID,                                       // no UPN
+		"allow root " + tenant + ":" + userOID + " not-a-upn",
+		"authorized_identities .shoossh/x",
+		"identities_helper read-identities",
+	} {
+		if _, err := ParseConfig(strings.NewReader(base + bad + "\n")); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	c, err := ParseConfig(strings.NewReader(base))
+	if err != nil || !c.AuthorizedIdentities || c.IdentitiesHelper != DefaultIdentitiesHelper {
+		t.Errorf("defaults: %+v, %v", c, err)
+	}
+	c, err = ParseConfig(strings.NewReader(base + "authorized_identities no\n"))
+	if err != nil || c.AuthorizedIdentities {
+		t.Errorf("authorized_identities no: %+v, %v", c, err)
+	}
+	if _, err := ParseConfig(strings.NewReader(base + "require_role\n")); err == nil {
+		t.Error("require_role without a value was accepted")
 	}
 }
 
-func TestRoleConfigErrors(t *testing.T) {
-	_, err := ParseConfig(strings.NewReader("tenant " + tenant + "\naudience " + apiURI + "\nallow root role:\n"))
-	if err == nil || !strings.Contains(err.Error(), "role:") {
-		t.Errorf("empty role: err = %v", err)
+// A grant from the user's own authorized_identities file lets that identity
+// in as that user.
+func TestUserRules(t *testing.T) {
+	f := newFixture(t, "")
+	other := "0a1b2c3d-0000-4000-8000-000000000123"
+	c := f.v1Claims()
+	c["oid"] = other
+	if _, err := f.check("alice", c); err == nil {
+		t.Fatal("let in an identity with no grant")
 	}
-	_, err = ParseConfig(strings.NewReader("tenant " + tenant + "\naudience " + apiURI + "\nrequire_role\n"))
-	if err == nil {
-		t.Error("require_role without a value was accepted")
+	f.v.UserRules = []UserRule{{Identity: Identity{Tenant: tenant, Object: other}, UPN: "david.cureton@example.com", Source: "/home/alice/.shoossh/authorized_identities:3"}}
+	res, err := f.check("alice", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Rule != "/home/alice/.shoossh/authorized_identities:3" {
+		t.Errorf("rule = %q", res.Rule)
+	}
+	// A file's line naming another tenant never matches: tid is checked first.
+	c["tid"] = "11111111-1111-1111-1111-111111111111"
+	f.v.UserRules[0].Identity.Tenant = "11111111-1111-1111-1111-111111111111"
+	if _, err := f.check("alice", c); err == nil {
+		t.Error("let in a token from another tenant")
+	}
+}
+
+// The UPN must match the grant's too, so a renamed account stops working
+// until its grants are updated, unless the token holds an upn_change_role.
+func TestUPNMustMatch(t *testing.T) {
+	f := newFixture(t, "upn_change_role SSH.UPNChange\n")
+	c := f.v1Claims()
+	c["upn"] = "david.renamed@example.com"
+	_, err := f.check("root", c)
+	if err == nil || !strings.Contains(err.Error(), "not "+userUPN) || !strings.Contains(err.Error(), "SSH.UPNChange role") {
+		t.Fatalf("renamed: err = %v", err)
+	}
+	// The role lets the renamed user in, and the log says so.
+	c["roles"] = []string{"SSH.UPNChange"}
+	res, err := f.check("root", c)
+	if err != nil {
+		t.Fatalf("renamed, with the role: %v", err)
+	}
+	if !strings.Contains(res.Note, "allowed by the SSH.UPNChange role") {
+		t.Errorf("note = %q", res.Note)
+	}
+	// The role never stands in for the object ID.
+	c["oid"] = "00000000-0000-0000-0000-000000000009"
+	if _, err := f.check("root", c); err == nil || !strings.Contains(err.Error(), "no grant") {
+		t.Errorf("role with another object ID: %v", err)
+	}
+	// A token with no UPN claim at all is a mismatch too.
+	c = f.v1Claims()
+	delete(c, "upn")
+	if _, err := f.check("root", c); err == nil || !strings.Contains(err.Error(), "UPN is none") {
+		t.Errorf("no UPN: %v", err)
+	}
+}
+
+// Without upn_change_role, there's no way round a mismatched UPN, and the
+// error doesn't mention one.
+func TestUPNWithoutChangeRole(t *testing.T) {
+	f := newFixture(t, "")
+	c := f.v1Claims()
+	c["upn"] = "david.renamed@example.com"
+	c["roles"] = []string{"SSH.UPNChange"}
+	_, err := f.check("root", c)
+	if err == nil || strings.Contains(err.Error(), "role") {
+		t.Errorf("err = %v", err)
 	}
 }

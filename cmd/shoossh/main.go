@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"crypto"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/openpubkey/openpubkey/util"
 	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/authid"
 	"github.com/shoossh-org/shoossh/internal/dpop"
 	"github.com/shoossh-org/shoossh/internal/entra"
 	"github.com/shoossh-org/shoossh/internal/keystore"
@@ -210,6 +212,38 @@ type signInOptions struct {
 	out              io.Writer // progress and warnings
 }
 
+// identityFromIDToken returns <tenant-id>:<object-id> and the UPN from the
+// ID token saved at sign-in. They're only shown to the user, so the token
+// isn't verified here; hosts check the access token.
+func identityFromIDToken(idToken string) (id, upn string, err error) {
+	parts := strings.Split(idToken, ".")
+	if len(parts) != 3 {
+		return "", "", errors.New("no ID token")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", "", err
+	}
+	var c struct {
+		TID               string `json:"tid"`
+		OID               string `json:"oid"`
+		UPN               string `json:"upn"`
+		PreferredUsername string `json:"preferred_username"`
+	}
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return "", "", err
+	}
+	i, err := authid.Parse(c.TID + ":" + c.OID)
+	if err != nil {
+		return "", "", err
+	}
+	upn = c.UPN
+	if upn == "" {
+		upn = c.PreferredUsername
+	}
+	return i.String(), upn, nil
+}
+
 // keepScopes returns the API scopes to save with a new sign-in: those asked
 // for, or else the ones saved by the last sign-in to the same tenant and app,
 // so a plain 'shoossh login' doesn't leave the agent without a scope.
@@ -387,6 +421,10 @@ func newStatusCmd(g *globalFlags) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(out, "Signed in as:   %s\n", displayName(s))
+			if id, upn, err := identityFromIDToken(s.IDToken); err == nil {
+				fmt.Fprintf(out, "Identity:       %s %s\n", id, upn)
+				fmt.Fprintln(out, "                (a line for ~/.shoossh/authorized_identities, or after 'allow <account>' in verifier.conf)")
+			}
 			fmt.Fprintf(out, "Tenant:         %s\n", s.TenantID)
 			fmt.Fprintf(out, "Client ID:      %s\n", s.ClientID)
 			fmt.Fprintf(out, "PoP scheme:     %s\n", s.Scheme)

@@ -53,11 +53,15 @@ for arch in "$@"; do
 	esac
 
 	root=$work/shoossh_$arch
-	install -d -m 755 "$root/DEBIAN" "$root/usr/bin"
+	install -d -m 755 "$root/DEBIAN" "$root/usr/bin" "$root/usr/libexec/shoossh"
 	echo "Building shoossh $VERSION for $arch..." >&2
 	CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
 		-ldflags "-s -w -buildid=" -o "$root/usr/bin/shoossh" ./cmd/shoossh
-	chmod 755 "$root/usr/bin/shoossh"
+	# The helper the verifier runs as root through sudo: a separate, small
+	# program, so that as little code as possible runs as root.
+	CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
+		-ldflags "-s -w -buildid=" -o "$root/usr/libexec/shoossh/read-identities" ./cmd/shoossh-read-identities
+	chmod 755 "$root/usr/bin/shoossh" "$root/usr/libexec/shoossh/read-identities"
 	docs shoossh "$root"
 	size=$(du -sk --exclude=DEBIAN "$root" | cut -f1)
 	cat > "$root/DEBIAN/control" <<EOF
@@ -84,14 +88,21 @@ EOF
 done
 
 root=$work/shoossh-verifier
-install -d -m 755 "$root/DEBIAN" "$root/etc/logrotate.d"
+install -d -m 755 "$root/DEBIAN" "$root/etc/logrotate.d" "$root/etc/sudoers.d"
 install -m 644 "$here/logrotate" "$root/etc/logrotate.d/shoossh-verifier"
+install -m 440 "$here/sudoers" "$root/etc/sudoers.d/shoossh"
+for visudo in visudo /usr/sbin/visudo; do
+	if command -v "$visudo" >/dev/null; then
+		"$visudo" -cqf "$root/etc/sudoers.d/shoossh"
+		break
+	fi
+done
 docs shoossh-verifier "$root"
 for f in config postinst prerm postrm; do
 	install -m 755 "$here/$f" "$root/DEBIAN/$f"
 done
 install -m 644 "$here/templates" "$root/DEBIAN/templates"
-echo /etc/logrotate.d/shoossh-verifier > "$root/DEBIAN/conffiles"
+printf '%s\n' /etc/logrotate.d/shoossh-verifier /etc/sudoers.d/shoossh > "$root/DEBIAN/conffiles"
 chmod 644 "$root/DEBIAN/conffiles"
 size=$(du -sk --exclude=DEBIAN "$root" | cut -f1)
 cat > "$root/DEBIAN/control" <<EOF
@@ -101,17 +112,19 @@ Architecture: all
 Maintainer: $maintainer
 Installed-Size: $size
 Depends: shoossh (= $VERSION), debconf (>= 0.5) | debconf-2.0, ucf, adduser
-Recommends: openssh-server
+Recommends: openssh-server, sudo
 Section: net
 Priority: optional
 Homepage: https://github.com/shoossh-org/shoossh
 Description: SSH host setup for shoossh token logins
  Sets up an SSH host to accept shoossh logins: SSH certificates carrying
  Microsoft Entra ID access tokens bound to the user's key. It asks for the
- Entra tenant, the API, and who may log in as which account (by user,
- object ID or app role), writes /etc/shoossh/verifier.conf, creates the
- shoossh system user, and points sshd's AuthorizedKeysCommand at
- 'shoossh verify'.
+ Entra tenant, the API, and who may log in as which account (each Entra
+ user named by tenant ID and object ID), writes /etc/shoossh/verifier.conf,
+ creates the shoossh system user, and points sshd's AuthorizedKeysCommand
+ at 'shoossh verify'. Users can also list who may log in as them in
+ ~/.shoossh/authorized_identities, read through a small helper that sudo
+ lets the verifier run as root.
 EOF
 dpkg-deb --root-owner-group -Zxz --build "$root" "$dist/shoossh-verifier_${VERSION}_all.deb" >/dev/null
 echo "$dist/shoossh-verifier_${VERSION}_all.deb"

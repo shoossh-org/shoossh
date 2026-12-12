@@ -7,6 +7,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/shoossh-org/shoossh/internal/authid"
 )
 
 // DefaultConfigPath is where sshd's AuthorizedKeysCommand looks by default.
@@ -19,22 +21,41 @@ const DefaultConfigPath = "/etc/shoossh/verifier.conf"
 //	audience  <API Application ID URI or application ID>   (repeatable)
 //	client    <client application ID>                      (optional, repeatable)
 //	scope     ssh.login                                    (default ssh.login)
-//	allow     <unix-user> <identity>                       (repeatable)
+//	allow     <unix-user> <tenant-id>:<object-id> <upn>    (repeatable)
+//	authorized_identities yes                              (default; or no)
+//	identities_helper /usr/libexec/shoossh/read-identities (default)
 //	require_role <app role>                                (optional, repeatable)
+//	upn_change_role <app role>                             (optional, repeatable)
 //	log       /var/log/shoossh.log                         (optional)
 //	cache     /var/cache/shoossh                           (optional)
 //
-// An identity is oid:<object-id>, a user name such as alice@example.com
-// matched case-insensitively against the token's upn, preferred_username or
-// unique_name, or role:<app role>, matching anyone the token says holds that
-// role. The object ID is stable; names can be reassigned.
+// Every grant is explicit: an Entra user, named by tenant ID and object ID,
+// may log in as a Unix account. There are no grants by name, which can be
+// reassigned, or by role. The tenant line limits which tenant's tokens are
+// accepted at all, and an allow line must name that tenant.
 //
-// App roles are defined on the API's app registration and assigned to users
-// or groups in Entra; they arrive in the access token's roles claim. Role
-// names are matched exactly, as Entra issues them. With require_role, a token
-// must hold at least one of the listed roles to log in at all, whatever the
-// allow lines say: a way to keep, say, production hosts to a production
-// role.
+// Each grant also names the user's UPN, and the token's UPN must match it:
+// a second check, so a renamed account stops working until its grants are
+// updated. A token holding one of the upn_change_role app roles may log in
+// even if its UPN doesn't match, as long as the object ID does: a way to
+// let renamed users in, from Entra, while their grants are fixed.
+//
+// A user may also list identities allowed to log in as them, one
+// <tenant-id>:<object-id> per line, in ~/.shoossh/authorized_identities,
+// like authorized_keys. As with sshd's StrictModes, the file and every
+// directory from the home directory down must be owned by the user or root
+// and not writable by group or others, and none may be a symlink, or the
+// file is ignored.
+//
+// The verifier never runs as root. Home directories are often private, so
+// it reads that file through identities_helper, a separate small program
+// that sudo lets the shoossh user run as root, and which does nothing else.
+// Without it, the verifier reads the file itself, which works where the
+// shoossh user can.
+//
+// With require_role, a token must also hold at least one of the listed app
+// roles (from the roles claim, matched exactly) to log in at all: a gate on
+// top of the grants, such as keeping production hosts to a production role.
 //
 // issuer and jwks_uri override the Entra defaults derived from the tenant,
 // for tests and sovereign clouds.
@@ -44,20 +65,31 @@ type Config struct {
 	Clients   []string
 	Scope     string
 	Allow     []Rule
+	// AuthorizedIdentities turns per-user authorized_identities files on.
+	AuthorizedIdentities bool
+	// IdentitiesHelper reads a user's file as root, through sudo.
+	IdentitiesHelper string
 	// RequireRoles: if set, the token must hold at least one of these app
 	// roles.
 	RequireRoles []string
-	Issuers      []string
-	JWKSURI      string
-	LogPath      string
-	CacheDir     string
+	// UPNChangeRoles: a token holding one of these app roles may log in
+	// with a UPN that doesn't match its grant's.
+	UPNChangeRoles []string
+	Issuers        []string
+	JWKSURI        string
+	LogPath        string
+	CacheDir       string
 }
 
 // Rule allows an identity to log in as a Unix user.
 type Rule struct {
 	Principal string
-	Identity  string
+	Identity  Identity
+	UPN       string
 }
+
+// DefaultIdentitiesHelper is where the packages install the helper.
+const DefaultIdentitiesHelper = "/usr/libexec/shoossh/read-identities"
 
 var tenantRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -77,7 +109,7 @@ func LoadConfig(path string) (*Config, error) {
 
 // ParseConfig parses a configuration and applies defaults.
 func ParseConfig(r io.Reader) (*Config, error) {
-	c := &Config{}
+	c := &Config{AuthorizedIdentities: true, IdentitiesHelper: DefaultIdentitiesHelper}
 	sc := bufio.NewScanner(r)
 	for n := 1; sc.Scan(); n++ {
 		line := sc.Text()
@@ -90,9 +122,12 @@ func ParseConfig(r io.Reader) (*Config, error) {
 		}
 		want := 2
 		if f[0] == "allow" {
-			want = 3
+			want = 4
 		}
 		if len(f) != want {
+			if f[0] == "allow" {
+				return nil, fmt.Errorf("line %d: allow takes <unix-user> <tenant-id>:<object-id> <upn>", n)
+			}
 			return nil, fmt.Errorf("line %d: %q takes %d value(s)", n, f[0], want-1)
 		}
 		switch f[0] {
@@ -108,12 +143,32 @@ func ParseConfig(r io.Reader) (*Config, error) {
 			if !validPrincipal(f[1]) {
 				return nil, fmt.Errorf("line %d: %q is not a valid Unix user name", n, f[1])
 			}
-			if role, ok := strings.CutPrefix(f[2], "role:"); ok && role == "" {
-				return nil, fmt.Errorf("line %d: role: needs the app role's value, e.g. role:SSH.Admin", n)
+			id, err := ParseIdentity(f[2])
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %v. Grants name an Entra user by tenant ID and object ID; names and roles can't grant a login. 'shoossh status' shows yours", n, err)
 			}
-			c.Allow = append(c.Allow, Rule{Principal: f[1], Identity: f[2]})
+			if !authid.ValidUPN(f[3]) {
+				return nil, fmt.Errorf("line %d: %q is not a UPN, such as alice@example.com", n, f[3])
+			}
+			c.Allow = append(c.Allow, Rule{Principal: f[1], Identity: id, UPN: f[3]})
+		case "authorized_identities":
+			switch f[1] {
+			case "yes":
+				c.AuthorizedIdentities = true
+			case "no":
+				c.AuthorizedIdentities = false
+			default:
+				return nil, fmt.Errorf("line %d: authorized_identities is yes or no", n)
+			}
+		case "identities_helper":
+			if !strings.HasPrefix(f[1], "/") {
+				return nil, fmt.Errorf("line %d: identities_helper must be an absolute path", n)
+			}
+			c.IdentitiesHelper = f[1]
 		case "require_role":
 			c.RequireRoles = append(c.RequireRoles, f[1])
+		case "upn_change_role":
+			c.UPNChangeRoles = append(c.UPNChangeRoles, f[1])
 		case "issuer":
 			c.Issuers = append(c.Issuers, f[1])
 		case "jwks_uri":
@@ -132,6 +187,12 @@ func ParseConfig(r io.Reader) (*Config, error) {
 
 	if !tenantRE.MatchString(c.Tenant) {
 		return nil, fmt.Errorf("tenant must be the directory (tenant) ID, a GUID; got %q", c.Tenant)
+	}
+	c.Tenant = strings.ToLower(c.Tenant)
+	for _, r := range c.Allow {
+		if r.Identity.Tenant != c.Tenant {
+			return nil, fmt.Errorf("allow %s %s: that identity is in tenant %s, but this verifier only accepts tenant %s", r.Principal, r.Identity, r.Identity.Tenant, c.Tenant)
+		}
 	}
 	if len(c.Audiences) == 0 {
 		return nil, fmt.Errorf("at least one audience is required")

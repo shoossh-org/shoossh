@@ -3,7 +3,7 @@ Type: string
 Description: Entra directory (tenant) ID:
  shoossh accepts SSH logins backed by access tokens from one Microsoft Entra
  ID tenant. Enter its directory (tenant) ID, a GUID such as
- 9258c57c-a883-43a3-92b5-fc7759c2d910. It is shown on the Overview page of
+ aaaaaaaa-1111-4111-8111-111111111111. It is shown on the Overview page of
  Microsoft Entra ID, and of any app registration.
  .
  Leave this empty to configure shoossh later with
@@ -28,27 +28,31 @@ Description: Allowed client application IDs (optional):
 Template: shoossh-verifier/allow
 Type: string
 Default:
-Description: Who may log in, as which account:
- Enter rules as <unix-account>=<identity>, separated by commas, for example:
- .
-   root=oid:00000000-0000-0000-0000-000000000000,
-   alice=alice@example.com, deploy=role:SSH.Deploy
- .
- An identity is oid:<object ID> (the most robust, since names can be
- reassigned), a user name (UPN) such as alice@example.com, or role:<value>
- for anyone assigned that app role on the API in Entra. Root is an account
- like any other.
- .
- Leave this empty to allow nobody yet.
+Description: for internal use: grants carried over from verifier.conf
+ Never asked. Grants are made in users' ~/.shoossh/authorized_identities
+ files, or by adding allow lines to /etc/shoossh/verifier.conf, which are
+ kept when the package is reconfigured. It can be preseeded, as
+ <unix-account>=<tenant-id>:<object-id>:<upn>, separated by commas.
 
 Template: shoossh-verifier/require_roles
 Type: string
 Default:
 Description: Required app roles (optional):
  If set, this host refuses any token that holds none of these app roles,
- whatever the rules above say; it doesn't let anyone in by itself. For
+ whatever the grants say; it doesn't let anyone in by itself. For
  example, give production hosts SSH.Prod. Separate several with spaces.
  Role values are matched exactly, case included.
+
+Template: shoossh-verifier/upn_change_roles
+Type: string
+Default:
+Description: App role that relaxes the UPN check (optional):
+ Every grant also names the user's UPN, and the token's UPN must match it.
+ When someone's UPN changes, their grants stop working until they are
+ updated. A token holding one of these app roles may log in even if its
+ UPN doesn't match, as long as its object ID does. Assign the role to a
+ renamed user in Entra while their grants are fixed, then remove it. For
+ example SSH.UPNChange. Leave this empty for no way round the check.
 
 Template: shoossh-verifier/configure_sshd
 Type: boolean

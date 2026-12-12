@@ -20,6 +20,7 @@ write_config() {
 	db_get shoossh-verifier/clients;       clients=$RET
 	db_get shoossh-verifier/allow;         allow=$RET
 	db_get shoossh-verifier/require_roles; roles=$RET
+	db_get shoossh-verifier/upn_change_roles; upn_roles=$RET
 	{
 		echo "# shoossh verifier configuration, read by 'shoossh verify'."
 		echo "# Written from the answers to 'dpkg-reconfigure shoossh-verifier'."
@@ -32,14 +33,23 @@ write_config() {
 		for c in $(echo "$clients" | tr ',' ' '); do echo "client   $c"; done
 		echo "scope    ssh.login"
 		echo
-		echo "# allow <unix-account> <identity>: oid:<object-id>, a user name, or"
-		echo "# role:<app-role>"
+		echo "# allow <unix-account> <tenant-id>:<object-id> <upn>. Users can also list"
+		echo "# identities allowed to log in as them in ~/.shoossh/authorized_identities."
 		echo "$allow" | tr ',' '\n' | while IFS= read -r rule; do
 			rule=$(echo "$rule" | tr -d '[:space:]')
 			if [ -n "$rule" ]; then
-				echo "allow    ${rule%%=*} ${rule#*=}"
+				# account=<tenant>:<object>:<upn>
+				identity=${rule#*=}
+				upn=${identity#*:*:}
+				echo "allow    ${rule%%=*} ${identity%:"$upn"} $upn"
 			fi
 		done
+		if [ -n "$upn_roles" ]; then
+			echo
+			echo "# Tokens holding one of these app roles may log in with a UPN that"
+			echo "# doesn't match their grant's, while the grant is updated."
+			for r in $(echo "$upn_roles" | tr ',' ' '); do echo "upn_change_role $r"; done
+		fi
 		if [ -n "$roles" ]; then
 			echo
 			echo "# Tokens must hold at least one of these app roles."
@@ -140,9 +150,10 @@ configure)
 	trap 'rm -f "$new"' EXIT
 	write_config "$new"
 	if ! problem=$("$SHOOSSH" verify --check-config --config "$new" 2>&1); then
-		echo "shoossh-verifier: the answers don't make a valid configuration, so $CONF was left as it was:" >&2
+		echo "shoossh-verifier: the new configuration isn't valid, so $CONF was left as it was:" >&2
 		echo "  $problem" >&2
-		echo "Run 'dpkg-reconfigure shoossh-verifier' to fix them." >&2
+		echo "If it's an allow line, fix it in $CONF (allow <account> <tenant-id>:<object-id> <upn>);" >&2
+		echo "otherwise run 'dpkg-reconfigure shoossh-verifier'." >&2
 		unconfigure_sshd
 		exit 0
 	fi
@@ -158,6 +169,17 @@ configure)
 		configure_sshd
 	else
 		unconfigure_sshd
+	fi
+
+	if [ -z "$2" ]; then
+		# A fresh install: nobody has a grant yet.
+		cat >&2 <<EOF
+shoossh-verifier: to let someone log in as an account on this host, add the
+line 'shoossh status' shows on their computer (Identity: ...) to that
+account's ~/.shoossh/authorized_identities. For root, as root:
+  install -d -m 700 /root/.shoossh
+  echo '<tenant-id>:<object-id> <upn>' >> /root/.shoossh/authorized_identities
+EOF
 	fi
 	;;
 abort-upgrade|abort-remove|abort-deconfigure)
