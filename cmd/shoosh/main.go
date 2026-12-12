@@ -8,14 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/openpubkey/openpubkey/util"
+	"github.com/shoossh-org/shoosh/internal/agent"
 	"github.com/shoossh-org/shoosh/internal/dpop"
 	"github.com/shoossh-org/shoosh/internal/entra"
 	"github.com/shoossh-org/shoosh/internal/keystore"
@@ -28,7 +31,7 @@ type globalFlags struct {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := newRootCmd().ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "shoosh:", err)
@@ -45,7 +48,7 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().StringVar(&g.dir, "dir", defaultDir(), "directory for the key and session files")
-	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newStatusCmd(g), newVerifyCmd())
+	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newAgentCmd(g), newStatusCmd(g), newVerifyCmd())
 	return root
 }
 
@@ -219,7 +222,7 @@ func loadSignedIn(g *globalFlags) (*session.Session, crypto.Signer, *dpop.Prover
 
 // fetchToken gets a bound API access token with the saved refresh token, and
 // saves the rotated refresh token. Scopes default to those saved at sign-in.
-func fetchToken(cmd *cobra.Command, g *globalFlags, s *session.Session, prover *dpop.Prover, scopes []string, allowUnbound bool) (*entra.APIToken, error) {
+func fetchToken(ctx context.Context, stderr io.Writer, g *globalFlags, s *session.Session, prover *dpop.Prover, scopes []string, allowUnbound bool) (*entra.APIToken, error) {
 	if len(scopes) == 0 {
 		scopes = s.APIScopes
 	}
@@ -231,7 +234,7 @@ func fetchToken(cmd *cobra.Command, g *globalFlags, s *session.Session, prover *
 		return nil, err
 	}
 	cfg := entra.Config{TenantID: s.TenantID, ClientID: s.ClientID, Scheme: scheme, Issuer: s.Issuer}
-	tok, err := entra.RequestAPIToken(cmd.Context(), cfg, prover, s.TokenEndpoint, s.RefreshToken, scopes)
+	tok, err := entra.RequestAPIToken(ctx, cfg, prover, s.TokenEndpoint, s.RefreshToken, scopes)
 
 	if tok != nil {
 		// Keep the rotated refresh token and the scopes, even if the access
@@ -250,7 +253,7 @@ func fetchToken(cmd *cobra.Command, g *globalFlags, s *session.Session, prover *
 		if !allowUnbound {
 			return nil, fmt.Errorf("%w\nCheck that the tenant supports %s for this app, or try --scheme %s. Use --allow-unbound to see the token anyway", err, scheme, otherScheme(scheme))
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %v\n", err)
+		fmt.Fprintf(stderr, "Warning: %v\n", err)
 	case err != nil:
 		return nil, err
 	}
@@ -258,7 +261,7 @@ func fetchToken(cmd *cobra.Command, g *globalFlags, s *session.Session, prover *
 }
 
 func requestAndPrint(cmd *cobra.Command, g *globalFlags, s *session.Session, prover *dpop.Prover, scopes []string, jsonOut, allowUnbound bool) error {
-	tok, err := fetchToken(cmd, g, s, prover, scopes, allowUnbound)
+	tok, err := fetchToken(cmd.Context(), cmd.ErrOrStderr(), g, s, prover, scopes, allowUnbound)
 	if err != nil {
 		return err
 	}
@@ -299,6 +302,7 @@ func newStatusCmd(g *globalFlags) *cobra.Command {
 			} else if p, err := dpop.NewProver(key); err == nil && p.Thumbprint() != s.KeyThumbprint {
 				fmt.Fprintln(out, "Key:            changed since sign-in; run 'shoosh login' again")
 			}
+			printAgentStatus(out, g)
 			return nil
 		},
 	}
@@ -336,4 +340,26 @@ func splitEnv(name string) []string {
 		return nil
 	}
 	return strings.Fields(strings.ReplaceAll(v, ",", " "))
+}
+
+func printAgentStatus(out io.Writer, g *globalFlags) {
+	st, err := agent.ReadStatus(g.agentStatusPath())
+	if err != nil {
+		fmt.Fprintln(out, "Agent:          not started")
+		return
+	}
+	if agent.Ping(st.Socket) != nil {
+		fmt.Fprintf(out, "Agent:          not running (last seen %s)\n", st.UpdatedAt.Local().Format(time.RFC1123))
+		return
+	}
+	fmt.Fprintf(out, "Agent:          %s, on %s (pid %d)\n", st.State, st.Socket, st.PID)
+	if !st.CertExpires.IsZero() {
+		fmt.Fprintf(out, "Certificate:    valid until %s\n", st.CertExpires.Local().Format(time.RFC1123))
+	} else {
+		fmt.Fprintln(out, "Certificate:    none")
+	}
+	fmt.Fprintf(out, "Next renewal:   %s\n", st.NextAttempt.Local().Format(time.RFC1123))
+	if st.State != agent.StateOK && st.LastError != "" {
+		fmt.Fprintf(out, "Last error:     %s\n", st.LastError)
+	}
 }

@@ -221,3 +221,10 @@ func TestDefaultSchemeIsSHR(t *testing.T) {
 		t.Errorf("default scheme = %q, want %q", got, SchemeSHR)
 	}
 }
+
+func TestTokenErrorDropsEntraTraceIDs(t *testing.T) {
+	e := &TokenError{Code: "invalid_grant", Description: "AADSTS9002313: Invalid request. Request is malformed or invalid. Trace ID: 7702 Correlation ID: 85aa Timestamp: 2026-12-12 02:21:10Z"}
+	if got, want := e.Error(), "token endpoint: invalid_grant: AADSTS9002313: Invalid request. Request is malformed or invalid."; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+}

@@ -36,8 +36,11 @@ type TokenError struct {
 
 func (e *TokenError) Error() string {
 	desc := e.Description
-	if i := strings.Index(desc, "\r\n"); i >= 0 {
-		desc = desc[:i] // Entra appends trace and correlation IDs on new lines
+	// Entra appends trace and correlation IDs, sometimes on new lines.
+	for _, sep := range []string{"\r\n", "\n", " Trace ID:"} {
+		if i := strings.Index(desc, sep); i >= 0 {
+			desc = desc[:i]
+		}
 	}
 	if e.Code == "" {
 		return fmt.Sprintf("token endpoint returned HTTP %d", e.Status)

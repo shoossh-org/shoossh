@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shoossh-org/shoosh/internal/session"
 	"github.com/shoossh-org/shoosh/internal/sshcert"
 	"github.com/spf13/cobra"
 	"golang.org/x/crypto/ssh"
@@ -42,14 +43,11 @@ Run it again for a new certificate when the token expires.`,
 			if err != nil {
 				return err
 			}
-			if len(principals) == 0 {
-				u, err := user.Current()
-				if err != nil {
-					return fmt.Errorf("no --principal given and the current user is unknown: %w", err)
-				}
-				principals = []string{u.Username}
+			principals, err = defaultPrincipals(principals)
+			if err != nil {
+				return err
 			}
-			tok, err := fetchToken(cmd, g, s, prover, apiScopes, false)
+			tok, err := fetchToken(cmd.Context(), cmd.ErrOrStderr(), g, s, prover, apiScopes, false)
 			if err != nil {
 				return err
 			}
@@ -57,10 +55,7 @@ Run it again for a new certificate when the token expires.`,
 				return errors.New("Entra didn't say when the access token expires")
 			}
 
-			keyID := s.Username
-			if keyID == "" {
-				keyID = s.Subject
-			}
+			keyID := certKeyID(s)
 			cert, err := sshcert.New(key, sshcert.Options{
 				AccessToken: tok.AccessToken,
 				KeyID:       keyID,
@@ -157,4 +152,29 @@ func expandHome(p string) string {
 		}
 	}
 	return p
+}
+
+// defaultPrincipals returns principals, or the current user's name if none
+// are given. On Windows the name is the part after DOMAIN\.
+func defaultPrincipals(principals []string) ([]string, error) {
+	if len(principals) > 0 {
+		return principals, nil
+	}
+	u, err := user.Current()
+	if err != nil {
+		return nil, fmt.Errorf("no --principal given and the current user is unknown: %w", err)
+	}
+	name := u.Username
+	if i := strings.LastIndexByte(name, '\\'); i >= 0 {
+		name = name[i+1:]
+	}
+	return []string{name}, nil
+}
+
+// certKeyID is the certificate's Key ID, shown in sshd's logs.
+func certKeyID(s *session.Session) string {
+	if s.Username != "" {
+		return s.Username
+	}
+	return s.Subject
 }

@@ -1,0 +1,187 @@
+package agent
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/shoossh-org/shoosh/internal/sshcert"
+)
+
+// fakeIssuer issues certificates valid for lifetime, or fails as scripted.
+type fakeIssuer struct {
+	t        *testing.T
+	key      *ecdsa.PrivateKey
+	clock    *time.Time
+	lifetime time.Duration
+	fail     []error // consumed one per call before issuing succeeds
+	calls    int
+}
+
+func (f *fakeIssuer) issue(ctx context.Context) (*Issued, error) {
+	f.calls++
+	if len(f.fail) > 0 {
+		err := f.fail[0]
+		f.fail = f.fail[1:]
+		return nil, err
+	}
+	exp := f.clock.Add(f.lifetime)
+	c, err := sshcert.New(f.key, sshcert.Options{
+		AccessToken: "tok", KeyID: "user@example.com", Principals: []string{"root"},
+		ValidBefore: exp, Now: func() time.Time { return *f.clock },
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return &Issued{Cert: c, Identity: "user@example.com", Expires: exp}, nil
+}
+
+func setup(t *testing.T, lifetime time.Duration, fail ...error) (*Renewer, *fakeIssuer, *time.Time, *[]Status) {
+	t.Helper()
+	clock := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	key := newKey(t)
+	a, err := New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.now = func() time.Time { return clock }
+	f := &fakeIssuer{t: t, key: key, clock: &clock, lifetime: lifetime, fail: fail}
+	var statuses []Status
+	r := &Renewer{
+		Issue:    f.issue,
+		Agent:    a,
+		Now:      func() time.Time { return clock },
+		OnStatus: func(s Status) { statuses = append(statuses, s) },
+	}
+	return r, f, &clock, &statuses
+}
+
+// run advances the fake clock by d in 15-second ticks, as Run would.
+func run(r *Renewer, clock *time.Time, d time.Duration) {
+	for end := clock.Add(d); clock.Before(end); *clock = clock.Add(15 * time.Second) {
+		r.Step(context.Background())
+	}
+}
+
+func TestRenewsBeforeExpiryAndAgentNeverGoesEmpty(t *testing.T) {
+	r, f, clock, statuses := setup(t, 75*time.Minute)
+	r.Step(context.Background())
+	if r.Agent.Certificate() == nil || (*statuses)[0].State != StateOK {
+		t.Fatalf("first step: cert=%v status=%+v", r.Agent.Certificate(), (*statuses)[0])
+	}
+	// The next attempt is 15 minutes before expiry: 60 minutes from now.
+	if got := (*statuses)[0].NextAttempt.Sub(*clock); got != 60*time.Minute {
+		t.Errorf("next attempt in %v, want 60m", got)
+	}
+
+	// Over six hours the certificate is renewed every hour and the agent
+	// always has a valid one.
+	for end := clock.Add(6 * time.Hour); clock.Before(end); *clock = clock.Add(15 * time.Second) {
+		r.Step(context.Background())
+		if r.Agent.Certificate() == nil {
+			t.Fatalf("agent had no certificate at %v", clock)
+		}
+	}
+	if f.calls != 6 {
+		t.Errorf("issued %d certificates in 6h, want 6 (at 0h and then every hour)", f.calls)
+	}
+}
+
+func TestTransientErrorsBackOff(t *testing.T) {
+	boom := errors.New("network is unreachable")
+	r, f, clock, statuses := setup(t, time.Hour, boom, boom, boom, boom, boom)
+
+	var gaps []time.Duration
+	last := *clock
+	for i := 0; i < 6; i++ {
+		next := r.Step(context.Background())
+		gaps = append(gaps, next.Sub(last))
+		*clock, last = next, next
+	}
+	want := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute}
+	for i, w := range want {
+		if gaps[i] != w {
+			t.Errorf("backoff %d = %v, want %v (all: %v)", i, gaps[i], w, gaps)
+		}
+	}
+	if f.calls != 6 || r.Agent.Certificate() == nil {
+		t.Errorf("after 5 failures the 6th attempt should succeed: calls=%d", f.calls)
+	}
+	if s := (*statuses)[0]; s.State != StateRetrying || s.LastError != boom.Error() {
+		t.Errorf("status after failure = %+v", s)
+	}
+}
+
+func TestSignInRequiredWaitsForNewLogin(t *testing.T) {
+	expired := fmt.Errorf("refresh token expired: %w", ErrSignInRequired)
+	r, f, clock, statuses := setup(t, time.Hour, expired, expired, expired)
+
+	run(r, clock, 2*time.Minute+30*time.Second)
+	if s := (*statuses)[len(*statuses)-1]; s.State != StateSignInRequired {
+		t.Fatalf("state = %q", s.State)
+	}
+	if f.calls != 3 {
+		t.Errorf("checked %d times in 2.5 minutes, want 3 (once a minute)", f.calls)
+	}
+
+	// The user signs in again: the next check succeeds without a restart.
+	run(r, clock, time.Minute)
+	if r.Agent.Certificate() == nil || (*statuses)[len(*statuses)-1].State != StateOK {
+		t.Error("agent didn't recover after sign-in")
+	}
+}
+
+func TestCertificateExpiresWhileRenewalFails(t *testing.T) {
+	boom := errors.New("Entra unreachable")
+	fails := make([]error, 100)
+	for i := range fails {
+		fails[i] = boom
+	}
+	r, f, clock, statuses := setup(t, time.Hour)
+	r.Step(context.Background())
+	f.fail = fails
+
+	run(r, clock, 61*time.Minute)
+	if r.Agent.Certificate() != nil {
+		t.Error("expired certificate still held")
+	}
+	if s := (*statuses)[len(*statuses)-1]; !s.CertExpires.IsZero() || s.State != StateRetrying {
+		t.Errorf("status = %+v", s)
+	}
+	// The status must say so as soon as the certificate expires, not at the
+	// next attempt.
+	for _, s := range *statuses {
+		if !s.CertExpires.IsZero() && !s.UpdatedAt.Before(s.CertExpires) && s.UpdatedAt.Sub(s.CertExpires) >= 15*time.Second {
+			t.Errorf("status at %v still showed a certificate that expired at %v", s.UpdatedAt, s.CertExpires)
+		}
+	}
+}
+
+func TestRenewAt(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ life, want time.Duration }{
+		{90 * time.Minute, 75 * time.Minute}, // margin before expiry
+		{20 * time.Minute, 10 * time.Minute}, // short-lived: half its life
+		{90 * time.Second, time.Minute},      // never sooner than a minute
+	} {
+		if got := renewAt(now, now.Add(tc.life), defaultMargin).Sub(now); got != tc.want {
+			t.Errorf("lifetime %v: renew after %v, want %v", tc.life, got, tc.want)
+		}
+	}
+}
+
+func TestStatusFileRoundTrip(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "agent-status.json")
+	in := Status{State: StateOK, Identity: "u", CertExpires: time.Now().Truncate(time.Second), PID: 42}
+	if err := WriteStatus(p, in); err != nil {
+		t.Fatal(err)
+	}
+	out, err := ReadStatus(p)
+	if err != nil || out.State != StateOK || !out.CertExpires.Equal(in.CertExpires) || out.PID != 42 {
+		t.Errorf("round trip = %+v, %v", out, err)
+	}
+}

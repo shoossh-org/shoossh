@@ -1,0 +1,117 @@
+package agent
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/shoossh-org/shoosh/internal/sshcert"
+	"golang.org/x/crypto/ssh"
+	sshagent "golang.org/x/crypto/ssh/agent"
+)
+
+func newKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func newCert(t *testing.T, key *ecdsa.PrivateKey, validFor time.Duration) *ssh.Certificate {
+	t.Helper()
+	c, err := sshcert.New(key, sshcert.Options{
+		AccessToken: "tok", KeyID: "user@example.com", Principals: []string{"root"},
+		ValidBefore: time.Now().Add(validFor),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// client connects an ssh-agent protocol client to a, as ssh does.
+func client(t *testing.T, a *Agent) sshagent.ExtendedAgent {
+	t.Helper()
+	c1, c2 := net.Pipe()
+	t.Cleanup(func() { c1.Close(); c2.Close() })
+	go func() { _ = sshagent.ServeAgent(a, c2) }()
+	return sshagent.NewClient(c1)
+}
+
+func TestOffersAndSignsWithCertificate(t *testing.T) {
+	key := newKey(t)
+	a, err := New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := client(t, a)
+
+	if keys, _ := c.List(); len(keys) != 0 {
+		t.Fatalf("before a certificate is set, List = %d keys, want 0", len(keys))
+	}
+
+	cert := newCert(t, key, time.Hour)
+	if err := a.SetCertificate(cert); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := c.List()
+	if err != nil || len(keys) != 1 || keys[0].Format != cert.Type() {
+		t.Fatalf("List = %v, %v", keys, err)
+	}
+
+	data := []byte("session id and userauth request")
+	sig, err := c.Sign(cert, data)
+	if err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+	if err := cert.Key.Verify(data, sig); err != nil {
+		t.Errorf("signature doesn't verify with the certificate key: %v", err)
+	}
+}
+
+func TestExpiredCertificateIsWithdrawn(t *testing.T) {
+	key := newKey(t)
+	a, _ := New(key)
+	cert := newCert(t, key, time.Hour)
+	_ = a.SetCertificate(cert)
+
+	a.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	c := client(t, a)
+	if keys, _ := c.List(); len(keys) != 0 {
+		t.Errorf("expired certificate still offered")
+	}
+	if _, err := c.Sign(cert, []byte("x")); err == nil {
+		t.Error("signed for an expired certificate")
+	}
+}
+
+func TestRefusesOtherKeysAndChanges(t *testing.T) {
+	key := newKey(t)
+	a, _ := New(key)
+	_ = a.SetCertificate(newCert(t, key, time.Hour))
+	c := client(t, a)
+
+	other := newKey(t)
+	otherPub, _ := ssh.NewPublicKey(&other.PublicKey)
+	if _, err := c.Sign(otherPub, []byte("x")); err == nil {
+		t.Error("signed for a key the agent doesn't hold")
+	}
+	if err := c.Add(sshagent.AddedKey{PrivateKey: other}); err == nil {
+		t.Error("Add should be refused")
+	}
+	if err := c.RemoveAll(); err == nil {
+		t.Error("RemoveAll should be refused")
+	}
+	if keys, _ := c.List(); len(keys) != 1 {
+		t.Error("the certificate should survive refused changes")
+	}
+
+	if err := a.SetCertificate(newCert(t, other, time.Hour)); err == nil {
+		t.Error("accepted a certificate for a different key")
+	}
+}

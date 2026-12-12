@@ -159,6 +159,27 @@ The certificate is signed by the shoossh key itself, and carries the access toke
 
 shoosh remembers the API scope from the last `login` or `token`, so `--api-scope` can usually be left out.
 
+**Or run the agent, which renews automatically.** Instead of running `ssh-cert` every hour, run the shoossh SSH agent:
+
+```
+shoosh agent --principal root --principal alice
+```
+
+The agent offers the current certificate to `ssh`, and signs each login itself, so the key never leaves it and no key file is written. It gets a fresh token and certificate 15 minutes before each one expires (`--renew-before` changes that). It checks that deadline every 15 seconds, so a computer waking from sleep renews straight away. Network errors are retried with backoff, from 30 seconds up to 5 minutes. If Entra refuses the refresh token, the agent reports *sign-in required* and stops asking Entra. It picks up the next `shoosh login` within a minute, without a restart. `shoosh status` shows the agent's state, the certificate's expiry and the next renewal.
+
+Point `ssh` at the agent:
+
+- **Windows:** the agent listens on the named pipe `\\.\pipe\shoossh-agent`, which only your account (and SYSTEM) can open. It's separate from the Windows ssh-agent service's pipe, so the two can run side by side. Set `SSH_AUTH_SOCK` to the pipe for your account:
+  ```
+  setx SSH_AUTH_SOCK \\.\pipe\shoossh-agent
+  ```
+  To start the agent when you log on:
+  ```
+  schtasks /Create /SC ONLOGON /TN "shoossh agent" /TR "\"C:\Program Files\shoossh\shoosh.exe\" agent --principal root"
+  ```
+  The Windows side builds, but hasn't yet been run on Windows.
+- **Linux and macOS:** the agent prints its socket path, `~/.config/shoosh/agent.sock` by default. `export SSH_AUTH_SOCK=` that path.
+
 **Step 4: install the verifier on the SSH host.** The verifier is the same binary, run by `sshd` as `shoosh verify %u %k %t`. `sshd` only runs an `AuthorizedKeysCommand` that root owns, so install it root-owned:
 
 ```
