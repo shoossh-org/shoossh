@@ -77,48 +77,12 @@ The thick arrow is the only trust in the system. Servers fetch Entra's public si
 
 ## Granting access
 
-Granting access is what shoossh is for. Nobody can log in to a server until it has a **grant** for them. A grant names one person and one account on that server: *this person may log in as `root`*. The person is named by their Entra identity, which is their tenant ID and object ID, plus their user name (UPN). These IDs are permanent and never reused, so a grant can't pass to someone else who later gets the same name.
+Granting access is what shoossh is for. Nobody can log in to a server until it has a grant for them. A grant names one person, by their permanent Entra identity, and the account they may use. Grants come in two kinds:
 
-Each person can find their own identity with `shoossh status` on their computer, as a line ready to paste:
+- **System-wide grants**, managed by the server's administrator, cover any account on the server. They suit access that's decided centrally and rolled out to many servers.
+- **User-managed grants**, managed by each account's owner, cover just that account, much like `authorized_keys`. They let people share their own account without asking an administrator. An administrator can turn them off.
 
-```
-Identity:       <tenant-id>:<object-id> alice@example.com
-```
-
-A server reads grants from two places.
-
-### Server-wide grants, managed by the administrator
-
-`/etc/shoossh/verifier.conf` lists grants for any account on the server, one `allow` line each:
-
-```
-allow  root   <tenant-id>:<object-id> alice@example.com
-allow  deploy <tenant-id>:<object-id> bob@example.com
-```
-
-Only root can change this file. Use it when access is decided centrally: write it with your configuration management tool, or preseed it when the package is installed on many servers.
-
-### Per-account grants, managed by the account's owner
-
-`~/.shoossh/authorized_identities` in an account's home folder lists who may log in as that account, much like `~/.ssh/authorized_keys`:
-
-```
-# who may log in as me
-<tenant-id>:<object-id> alice@example.com  laptop
-<tenant-id>:<object-id> carol@example.com  covering while I'm away
-```
-
-The account's owner decides who goes in it, so people can share their own account without asking an administrator. For root, this is `/root/.shoossh/authorized_identities`. The file is ignored if anyone other than the owner, or root, could change it, as `sshd` does with `authorized_keys`. An administrator can turn these files off for the whole server.
-
-### Limits that apply to every grant
-
-A grant is necessary, but it isn't always enough. A server can also require any of these, and no grant gets around them:
-
-- **an Entra app role** for any login at all, such as `SSH.Prod` for production servers;
-- **membership of a group**, such as `shoossh-users`, for the account being logged in to, so the server opts accounts in;
-- **an extra Entra app role for privileged accounts**, such as root, system accounts and members of `sudo`, so it can be time-limited with Privileged Identity Management.
-
-Removing a role in Entra takes effect on every server within the hour. The user name in a grant must also still match. When someone is renamed, an app role can let them in while their grants are updated.
+On top of any grant, a server can also require an Entra app role, so access can still be withdrawn centrally, and can limit which accounts shoossh may reach at all. [Installing the server](docs/server_installation.md#3-grant-access) shows how to set up both kinds of grant.
 
 ## What setting it up involves
 
