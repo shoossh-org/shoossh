@@ -282,10 +282,16 @@ func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Sess
 		s.Name = c.Name
 		s.Username = c.PreferredUsername
 	}
+	previous, _ := session.Load(g.sessionPath())
 	if err := s.Save(g.sessionPath()); err != nil {
 		return nil, nil, "", fmt.Errorf("save session: %w", err)
 	}
 	fmt.Fprintf(o.out, "Signed in as %s\n", displayName(s))
+	if previous != nil && previous.Subject != "" && previous.Subject != s.Subject {
+		// A different account from last time: say so, in case this
+		// sign-in wasn't the user's own.
+		fmt.Fprintf(o.out, "Note: this is a different account from your last sign-in, %s.\n", displayName(previous))
+	}
 	if !res.PoPHonoured {
 		fmt.Fprintf(o.out, "Warning: Entra answered the sign-in with token_type %q, so it isn't honouring the %s scheme for this app.\n",
 			res.LoginTokenType, o.scheme)

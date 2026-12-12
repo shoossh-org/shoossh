@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -243,5 +244,38 @@ func TestPrompt(t *testing.T) {
 		if f.authorizeHasPrompt != c.sent || f.authorizePrompt != c.want {
 			t.Errorf("Prompt %q: sent %v %q; want %v %q", c.prompt, f.authorizeHasPrompt, f.authorizePrompt, c.sent, c.want)
 		}
+	}
+}
+
+// Only the login URL shoossh prints works. Someone else who reaches the port
+// can't start a sign-in that would leave their refresh token with this user.
+func TestLoginURLNeedsSecret(t *testing.T) {
+	f := newFakeEntra(t, SchemeSHR)
+	cfg := testConfig(t, f, SchemeSHR)
+	open := cfg.OpenURL
+	cfg.OpenURL = func(loginURL string) error {
+		u, err := url.Parse(loginURL)
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(u.Path, "/login/") || len(u.Path) < len("/login/")+40 {
+			t.Errorf("login URL %s carries no secret", loginURL)
+		}
+		noRedirect := &http.Client{Timeout: 5 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		for _, guess := range []string{"/login", "/login/", "/login/wrong", u.Path + "x", "/"} {
+			resp, err := noRedirect.Get("http://" + u.Host + guess)
+			if err != nil {
+				t.Fatalf("%s: %v", guess, err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusFound {
+				t.Errorf("%s redirected to Entra: %s", guess, resp.Header.Get("Location"))
+			}
+		}
+		return open(loginURL) // the real user carries on
+	}
+	if res := login(t, f, cfg, newProver(t)); res.RefreshToken == "" {
+		t.Error("the real sign-in failed")
 	}
 }

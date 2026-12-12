@@ -81,6 +81,17 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 	if err != nil {
 		return nil, err
 	}
+	// The login page's path carries a secret. Anyone who can reach the port
+	// (other users of this computer share loopback, and so does anything
+	// that can use a forwarded port) could otherwise open /login, sign in
+	// to Entra as themselves with this sign-in's state and PKCE, and leave
+	// their refresh token with this user. Only the URL shoossh prints or
+	// opens works; any other path gets a 404.
+	loginSecret, err := randomString()
+	if err != nil {
+		return nil, err
+	}
+	loginPath := "/login/" + loginSecret
 	verifier := oauth2.GenerateVerifier()
 
 	chTokens := make(chan *oidc.Tokens[*oidc.IDTokenClaims], 1)
@@ -137,7 +148,11 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 	var exchanged sync.Mutex // one code exchange per sign-in
 	done := false
 	mux := http.NewServeMux()
-	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/login/", func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.URL.Path), []byte(loginPath)) != 1 {
+			http.NotFound(w, r)
+			return
+		}
 		http.Redirect(w, r, authURL, http.StatusFound)
 	})
 	mux.HandleFunc(redirectURI.Path, func(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +205,7 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 
 	// Open /login on the listener's own host, so the browser reaches the same
 	// address family the listener is bound to.
-	loginURL := fmt.Sprintf("http://%s/login", redirectURI.Host)
+	loginURL := fmt.Sprintf("http://%s%s", redirectURI.Host, loginPath)
 	_, _ = fmt.Fprintf(cfg.out(), "Sign in at: %s\n", loginURL)
 	if cfg.OpenURL != nil {
 		if err := cfg.OpenURL(loginURL); err != nil {
