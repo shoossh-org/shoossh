@@ -257,3 +257,29 @@ func TestKickRenewsNow(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// Signing out drops the certificate at once, even one renewed since, and
+// reports StateSignedOut rather than asking for a sign-in.
+func TestSignedOut(t *testing.T) {
+	r, f, clock, statuses := setup(t, time.Hour)
+	r.Step(context.Background())
+	if r.Agent.Certificate() == nil {
+		t.Fatal("no certificate to start with")
+	}
+	out := fmt.Errorf("%w: %w", ErrSignInRequired, ErrSignedOut)
+	f.fail = []error{out}
+	r.next = time.Time{} // as Kick does
+	r.Step(context.Background())
+	if r.Agent.Certificate() != nil {
+		t.Error("certificate still offered after signing out")
+	}
+	s := (*statuses)[len(*statuses)-1]
+	if s.State != StateSignedOut || s.Identity != "" || !s.CertExpires.IsZero() {
+		t.Errorf("status = %+v", s)
+	}
+	// Signing in again recovers, as after any sign-in.
+	run(r, clock, 2*time.Minute)
+	if r.Agent.Certificate() == nil || (*statuses)[len(*statuses)-1].State != StateOK {
+		t.Error("didn't recover after signing in again")
+	}
+}

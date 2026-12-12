@@ -69,7 +69,7 @@ func newRootCmd() *cobra.Command {
 			g.dir = moveLegacyDir(g.dir, cmd.ErrOrStderr())
 		}
 	}
-	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newAgentCmd(g), newStatusCmd(g), newTrayCmd(g), newVerifyCmd())
+	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newAgentCmd(g), newStatusCmd(g), newLogoutCmd(g), newTrayCmd(g), newVerifyCmd())
 	return root
 }
 
@@ -428,7 +428,11 @@ func newStatusCmd(g *globalFlags) *cobra.Command {
 			} else if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "Signed in as:   %s\n", displayName(s))
+			if st, err := agent.ReadStatus(g.agentStatusPath()); err == nil && st.State == agent.StateSignedOut && agent.Ping(agentAddressFor(g)) == nil {
+				fmt.Fprintf(out, "Signed out; last signed in as %s\n", displayName(s))
+			} else {
+				fmt.Fprintf(out, "Signed in as:   %s\n", displayName(s))
+			}
 			if id, upn, err := identityFromIDToken(s.IDToken); err == nil {
 				fmt.Fprintf(out, "Identity:       %s %s\n", id, upn)
 				fmt.Fprintln(out, "                (a line for ~/.shoossh/authorized_identities, or after 'allow <account>' in verifier.conf)")
@@ -548,4 +552,31 @@ func checkScope(v string) (string, error) {
 		return "", fmt.Errorf("the API scope (SHOOSSH_API_SCOPE) is %q, which isn't a scope like api://<app-id>/ssh.login", v)
 	}
 	return v, nil
+}
+
+func newLogoutCmd(g *globalFlags) *cobra.Command {
+	return &cobra.Command{
+		Use:     "logout",
+		Aliases: []string{"signout", "sign-out"},
+		Short:   "Sign out: the agent forgets the refresh token and certificate",
+		Long: `Tell the running agent (or tray) to forget the sign-in: it drops the
+refresh token from memory and stops offering its certificate, so new SSH
+logins need a new sign-in. The key and saved settings are kept.
+
+Access tokens already issued can't be recalled: a certificate copied
+elsewhere stays usable until its token expires, within about an hour, and
+SSH sessions already open stay open. Your browser stays signed in to
+Microsoft; the next sign-in asks which account to use.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := signOutOfAgent(g); errors.Is(err, errNoAgent) {
+				fmt.Fprintln(cmd.OutOrStdout(), "No shoossh agent is running, so nothing is signed in: the refresh token is only ever kept in an agent's memory.")
+				return nil
+			} else if err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "Signed out. The agent has forgotten the refresh token and stopped offering its certificate.")
+			return nil
+		},
+	}
 }

@@ -119,6 +119,11 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 		},
 	}
 	holder.onChange = r.Kick // a new sign-in: renew now
+	holder.onSignOut = func() {
+		a.ClearCertificate()
+		logger.Printf("signed out: refresh token and certificate forgotten")
+		r.Kick() // publish the new state now
+	}
 	if ready != nil {
 		ready(address, r)
 	}
@@ -151,6 +156,8 @@ func logStatus(logger *log.Logger, s agent.Status, last agent.State) {
 	case agent.StateOK:
 		logger.Printf("certificate for %s renewed, valid until %s; next renewal %s",
 			s.Identity, s.CertExpires.Local().Format(time.Kitchen), s.NextAttempt.Local().Format(time.Kitchen))
+	case agent.StateSignedOut:
+		// logged when it happens
 	case agent.StateSignInRequired:
 		if last != s.State { // once, not every minute
 			logger.Printf("%s. Run 'shoossh login'; the agent will pick it up.", s.LastError)

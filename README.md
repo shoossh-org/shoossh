@@ -185,6 +185,8 @@ shoossh token --api-scope api://shoossh-ssh/ssh.login
 
 `shoossh status` shows who is signed in, the key's thumbprint and the agent's state.
 
+`shoossh logout`, or **Sign out** in the tray, makes the agent forget the refresh token and stop offering its certificate, so new SSH logins need a new sign-in. The key and saved settings stay. Access tokens already issued can't be recalled, so a certificate copied elsewhere stays usable until its token expires, within about an hour, and open SSH sessions stay open. Your browser stays signed in to Microsoft, so the next sign-in asks which account to use rather than signing straight back in.
+
 **Step 3: get an SSH certificate.** This gets a fresh access token from the agent and writes `~/.ssh/id_shoossh`, `id_shoossh.pub` and `id_shoossh-cert.pub`:
 
 ```
@@ -223,7 +225,7 @@ Point `ssh` at the agent:
 | Orange **!** | No usable certificate: sign-in required, or renewal failing after the certificate expired |
 | Grey swoosh | No agent is running |
 
-The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. When the tray starts and its agent holds no refresh token, it does this once by itself. It also has **Renew now**, **Open log** (`tray.log` in the `shoossh` settings folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoossh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. The tray takes the tenant and app from your last sign-in, so run `shoossh login` once while it is running, or set `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID` and `SHOOSSH_API_SCOPE`.
+The first two lines show the state, each with a coloured dot: green when signed in and when the certificate is valid, blue while renewal is being retried, orange-red when you need to act, grey when signed out or stopped. The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. When the tray starts and its agent holds no refresh token, it does this once by itself. It also has **Sign out** (see `shoossh logout`), after which it stays signed out until you choose **Sign in…**, **Renew now**, **Open log** (`tray.log` in the `shoossh` settings folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoossh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. The tray takes the tenant and app from your last sign-in, so run `shoossh login` once while it is running, or set `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID` and `SHOOSSH_API_SCOPE`.
 
 On Windows, build the tray as a GUI program so no console window opens, and start it at logon:
 

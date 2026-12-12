@@ -34,9 +34,17 @@ type View struct {
 	Kind     Kind
 	Headline string // first menu line
 	Detail   string // second menu line
-	Tooltip  string // shown on hover
+	// HeadlineDot and DetailDot colour the marks beside those lines: green
+	// for signed in and for a valid certificate.
+	HeadlineDot, DetailDot Dot
+	Tooltip                string // shown on hover
 	// SignInNeeded means the Sign in item should be offered prominently.
 	SignInNeeded bool
+	// SignedIn means there's a sign-in to sign out of.
+	SignedIn bool
+	// SignedOut means the user signed out, so the tray mustn't sign in by
+	// itself, and the next sign-in should ask which account to use.
+	SignedOut bool
 }
 
 // maxTooltip is Windows' limit on a notification-area tooltip, less one for
@@ -50,24 +58,27 @@ func Describe(st *agent.Status, running bool, now time.Time) View {
 	var v View
 	switch {
 	case !running:
-		v = View{Kind: KindStopped, Headline: "The shoossh agent isn't running",
+		v = View{Kind: KindStopped, Headline: "The shoossh agent isn't running", HeadlineDot: DotOff,
 			Detail: "SSH logins with shoossh won't work"}
 	case st == nil || st.State == agent.StateStarting:
-		v = View{Kind: KindBusy, Headline: "Starting", Detail: "Getting a certificate"}
+		v = View{Kind: KindBusy, Headline: "Starting", HeadlineDot: DotBusy, Detail: "Getting a certificate"}
+	case st.State == agent.StateSignedOut:
+		v = View{Kind: KindStopped, Headline: "Signed out", HeadlineDot: DotOff,
+			Detail: "Choose Sign in to sign in again", SignInNeeded: true, SignedOut: true}
 	case st.State == agent.StateSignInRequired:
-		v = View{Kind: KindAttention, Headline: "Sign-in required",
+		v = View{Kind: KindAttention, Headline: "Sign-in required", HeadlineDot: DotBad,
 			Detail: "Choose Sign in to carry on", SignInNeeded: true}
 	case st.State == agent.StateOK && st.CertExpires.After(now):
-		v = View{Kind: KindOK, Headline: signedIn(st),
+		v = View{Kind: KindOK, Headline: signedIn(st), HeadlineDot: DotGood, DetailDot: DotGood, SignedIn: true,
 			Detail: fmt.Sprintf("Certificate valid until %s, renews at %s", clock(st.CertExpires), clock(st.NextAttempt))}
 	case st.State == agent.StateRetrying && st.CertExpires.After(now):
-		v = View{Kind: KindBusy, Headline: signedIn(st),
+		v = View{Kind: KindBusy, Headline: signedIn(st), HeadlineDot: DotGood, DetailDot: DotBusy, SignedIn: true,
 			Detail: fmt.Sprintf("Renewal failed, retrying at %s; certificate valid until %s", clock(st.NextAttempt), clock(st.CertExpires))}
 	case st.State == agent.StateRetrying:
-		v = View{Kind: KindAttention, Headline: "No certificate",
+		v = View{Kind: KindAttention, Headline: "No certificate", HeadlineDot: DotBad,
 			Detail: fmt.Sprintf("Renewal failed, retrying at %s", clock(st.NextAttempt))}
 	default: // ok but expired: the renewer hasn't run since, e.g. after sleep
-		v = View{Kind: KindBusy, Headline: "Certificate expired", Detail: "Renewing"}
+		v = View{Kind: KindBusy, Headline: "Certificate expired", HeadlineDot: DotBusy, Detail: "Renewing"}
 	}
 	v.Tooltip = truncate("shoossh: "+v.Headline+"\n"+v.Detail, maxTooltip)
 	return v

@@ -133,9 +133,14 @@ var icoSizes = []int{16, 20, 24, 32, 48}
 // ICO returns the icon as a Windows .ico holding several sizes. Each image is
 // a 32-bit BGRA DIB with an AND mask, the format every Windows version reads.
 func ICO(kind Kind) []byte {
+	return ico(func(size int) *image.NRGBA { return Render(kind, size) })
+}
+
+// ico builds an .ico from render, at each of icoSizes.
+func ico(render func(size int) *image.NRGBA) []byte {
 	var images [][]byte
 	for _, size := range icoSizes {
-		images = append(images, dib(Render(kind, size)))
+		images = append(images, dib(render(size)))
 	}
 	var b bytes.Buffer
 	le := binary.LittleEndian
@@ -186,4 +191,64 @@ func dib(img *image.NRGBA) []byte {
 		b.Write(row)
 	}
 	return b.Bytes()
+}
+
+// Dot is the small status mark beside a menu line: menus are drawn by the
+// system, so the text itself can't be coloured.
+type Dot int
+
+const (
+	DotNone Dot = iota
+	DotGood     // green: signed in, a valid certificate
+	DotBusy     // blue: working on it, e.g. renewal being retried
+	DotBad      // orange-red: needs the user, or not working
+	DotOff      // grey: the agent isn't running
+)
+
+var dotColours = [...]color.NRGBA{
+	DotGood: kindColours[KindOK],
+	DotBusy: kindColours[KindBusy],
+	DotBad:  kindColours[KindAttention],
+	DotOff:  kindColours[KindStopped],
+}
+
+// RenderDot draws a status dot, centred, at size×size pixels: a disc a
+// little over half the size, so it reads as a mark beside the text.
+func RenderDot(d Dot, size int) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	if d == DotNone {
+		return img
+	}
+	c := dotColours[d]
+	const ss = 4
+	for py := 0; py < size; py++ {
+		for px := 0; px < size; px++ {
+			n := 0
+			for sy := 0; sy < ss; sy++ {
+				for sx := 0; sx < ss; sx++ {
+					x := (float64(px) + (float64(sx)+0.5)/ss) / float64(size)
+					y := (float64(py) + (float64(sy)+0.5)/ss) / float64(size)
+					if math.Hypot(x-0.5, y-0.5) <= 0.3 {
+						n++
+					}
+				}
+			}
+			if n > 0 {
+				img.SetNRGBA(px, py, color.NRGBA{c.R, c.G, c.B, uint8(math.Round(255 * float64(n) / (ss * ss)))})
+			}
+		}
+	}
+	return img
+}
+
+// DotPNG returns a status dot as a PNG, for Linux menus.
+func DotPNG(d Dot, size int) []byte {
+	var b bytes.Buffer
+	_ = png.Encode(&b, RenderDot(d, size))
+	return b.Bytes()
+}
+
+// DotICO returns a status dot as a Windows .ico.
+func DotICO(d Dot) []byte {
+	return ico(func(size int) *image.NRGBA { return RenderDot(d, size) })
 }

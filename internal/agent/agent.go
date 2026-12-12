@@ -72,6 +72,13 @@ func (a *Agent) SetCertificate(cert *ssh.Certificate) error {
 	return nil
 }
 
+// ClearCertificate stops offering the certificate, such as on signing out.
+func (a *Agent) ClearCertificate() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cert = nil
+}
+
 // SetIdentity replaces both the key and the certificate, for when signing in
 // again created a new key (such as moving from a software key to the TPM).
 // The certificate must be for key.

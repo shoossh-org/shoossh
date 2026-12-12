@@ -35,7 +35,13 @@ const (
 	StateOK             State = "ok"
 	StateRetrying       State = "retrying"
 	StateSignInRequired State = "sign-in required"
+	StateSignedOut      State = "signed out"
 )
+
+// ErrSignedOut is returned by Issue, alongside ErrSignInRequired, when the
+// user chose to sign out: the renewer reports StateSignedOut rather than
+// asking for a sign-in.
+var ErrSignedOut = errors.New("signed out")
 
 // Status is written to a file after every renewal attempt, for 'shoossh
 // status' and, later, the tray app.
@@ -155,6 +161,12 @@ func (r *Renewer) Step(ctx context.Context) time.Time {
 			Identity:    issued.Identity,
 			CertExpires: issued.Expires,
 		}
+	case errors.Is(err, ErrSignedOut):
+		// Also here, not only when signing out: a renewal that was under
+		// way then may have put a certificate back since.
+		r.Agent.ClearCertificate()
+		r.next = now.Add(signInRecheck)
+		r.status = Status{State: StateSignedOut}
 	case errors.Is(err, ErrSignInRequired):
 		// Issue is expected to answer this without calling Entra until the
 		// session changes, so checking every minute is cheap; it means a new

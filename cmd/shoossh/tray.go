@@ -78,6 +78,11 @@ type trayApp struct {
 	wg     sync.WaitGroup
 
 	headline, detail, note *systray.MenuItem
+	signOut                *systray.MenuItem
+	// headlineDot and detailDot are the dots shown, set only on a change:
+	// on Windows each SetIcon writes a file and rebuilds the item.
+	headlineDot, detailDot tray.Dot
+	dotsSet                bool
 	signIn, renew          *systray.MenuItem
 	changed                chan struct{}
 
@@ -102,6 +107,7 @@ func (t *trayApp) onReady() {
 	t.note.Hide()
 	systray.AddSeparator()
 	t.signIn = systray.AddMenuItem("Sign in…", "Sign in to Entra again in your browser")
+	t.signOut = systray.AddMenuItem("Sign out", "Forget the sign-in: SSH logins need a new sign-in")
 	t.renew = systray.AddMenuItem("Renew now", "Get a new certificate now")
 	systray.AddSeparator()
 	openLog := systray.AddMenuItem("Open log", "Open tray.log")
@@ -123,6 +129,15 @@ func (t *trayApp) onReady() {
 			case <-t.changed:
 			case <-t.signIn.ClickedCh:
 				t.startSignIn()
+			case <-t.signOut.ClickedCh:
+				t.mu.Lock()
+				t.autoSignInDone = true // stay signed out until asked
+				t.mu.Unlock()
+				if err := signOutOfAgent(t.g); err != nil {
+					t.logger.Printf("sign out: %v", err)
+				} else {
+					t.logger.Printf("signed out")
+				}
 			case <-t.renew.ClickedCh:
 				t.mu.Lock()
 				if t.renewer != nil {
@@ -228,7 +243,7 @@ func (t *trayApp) refresh() {
 	// The refresh token is only ever in memory, so a newly started agent
 	// needs a sign-in: start one by itself, once, instead of waiting for a
 	// click.
-	if v.SignInNeeded && running && !signingIn && !t.autoSignInDone {
+	if v.SignInNeeded && !v.SignedOut && running && !signingIn && !t.autoSignInDone {
 		if _, err := t.signInOptions(); err == nil {
 			t.autoSignInDone = true
 			t.logger.Printf("signing in automatically, as the agent holds no refresh token")
@@ -240,6 +255,8 @@ func (t *trayApp) refresh() {
 	systray.SetTooltip(v.Tooltip)
 	t.headline.SetTitle(v.Headline)
 	t.detail.SetTitle(v.Detail)
+	t.setDot(t.headline, &t.headlineDot, v.HeadlineDot)
+	t.setDot(t.detail, &t.detailDot, v.DetailDot)
 	if note != "" {
 		t.note.SetTitle(note)
 		t.note.Show()
@@ -265,6 +282,12 @@ func (t *trayApp) refresh() {
 		}
 		t.signIn.SetTitle(title)
 		t.signIn.Enable()
+	}
+	if v.SignedIn && running && !signingIn {
+		t.signOut.Show()
+		t.signOut.Enable()
+	} else {
+		t.signOut.Hide()
 	}
 	if inProcess && v.Kind != tray.KindStopped && !v.SignInNeeded {
 		t.renew.Show()
@@ -316,7 +339,7 @@ func (t *trayApp) signInOptions() (signInOptions, error) {
 	return signInOptions{
 		// No forced account picker: the browser's existing Entra session can
 		// sign the user straight back in, as happens after every restart.
-		tenant: s.TenantID, clientID: s.ClientID, scheme: scheme, prompt: entra.PromptAuto,
+		tenant: s.TenantID, clientID: s.ClientID, scheme: scheme, prompt: t.prompt(),
 		store: store, apiScopes: s.APIScopes, browser: true, out: t.logger.Writer(),
 		redirectPort: envPort(),
 	}, nil
@@ -405,4 +428,24 @@ func (w bestEffort) Write(p []byte) (int, error) {
 		_, _ = x.Write(p)
 	}
 	return len(p), nil
+}
+
+// setDot shows d beside item, if it changed.
+func (t *trayApp) setDot(item *systray.MenuItem, shown *tray.Dot, d tray.Dot) {
+	if *shown == d && t.dotsSet {
+		return
+	}
+	*shown = d
+	item.SetIcon(dotIcon(d))
+	t.dotsSet = true
+}
+
+// prompt is the sign-in's OIDC prompt: none normally, so the browser's
+// Microsoft session signs the user straight back in; but after signing
+// out, ask which account to use, or signing out would be undone silently.
+func (t *trayApp) prompt() string {
+	if st, err := agent.ReadStatus(t.g.agentStatusPath()); err == nil && st.State == agent.StateSignedOut {
+		return "select_account"
+	}
+	return entra.PromptAuto
 }

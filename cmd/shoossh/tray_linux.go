@@ -12,3 +12,5 @@ import (
 func trayIcon(k tray.Kind) []byte { return tray.PNG(k, 64) }
 
 func openFile(path string) error { return exec.Command("xdg-open", path).Start() }
+
+func dotIcon(d tray.Dot) []byte { return tray.DotPNG(d, 16) }

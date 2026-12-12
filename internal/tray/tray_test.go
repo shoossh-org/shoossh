@@ -119,3 +119,61 @@ func TestICO(t *testing.T) {
 		}
 	}
 }
+
+// Signed in and a valid certificate get green dots; trouble doesn't.
+func TestDots(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.Local)
+	later := now.Add(time.Hour)
+	cases := []struct {
+		name             string
+		st               *agent.Status
+		running          bool
+		headline, detail Dot
+	}{
+		{"ok", &agent.Status{State: agent.StateOK, CertExpires: later, NextAttempt: later}, true, DotGood, DotGood},
+		{"retrying, still valid", &agent.Status{State: agent.StateRetrying, CertExpires: later}, true, DotGood, DotBusy},
+		{"retrying, expired", &agent.Status{State: agent.StateRetrying}, true, DotBad, DotNone},
+		{"sign-in required", &agent.Status{State: agent.StateSignInRequired}, true, DotBad, DotNone},
+		{"no agent", nil, false, DotOff, DotNone},
+		{"starting", nil, true, DotBusy, DotNone},
+		{"signed out", &agent.Status{State: agent.StateSignedOut}, true, DotOff, DotNone},
+	}
+	for _, c := range cases {
+		v := Describe(c.st, c.running, now)
+		if v.HeadlineDot != c.headline || v.DetailDot != c.detail {
+			t.Errorf("%s: dots %v, %v; want %v, %v", c.name, v.HeadlineDot, v.DetailDot, c.headline, c.detail)
+		}
+	}
+}
+
+func TestDotImages(t *testing.T) {
+	img := RenderDot(DotGood, 16)
+	if c := img.NRGBAAt(8, 8); c != kindColours[KindOK] {
+		t.Errorf("centre %v, want green", c)
+	}
+	if c := img.NRGBAAt(0, 0); c.A != 0 {
+		t.Errorf("corner not transparent: %v", c)
+	}
+	if c := RenderDot(DotNone, 16).NRGBAAt(8, 8); c.A != 0 {
+		t.Errorf("DotNone drew %v", c)
+	}
+	if _, err := png.Decode(bytes.NewReader(DotPNG(DotBad, 16))); err != nil {
+		t.Error(err)
+	}
+	ico := DotICO(DotGood)
+	if binary.LittleEndian.Uint16(ico[4:]) != uint16(len(icoSizes)) {
+		t.Errorf("ico holds %d images", binary.LittleEndian.Uint16(ico[4:]))
+	}
+}
+
+// Signed out: offer Sign in, but don't sign in by itself; no Sign out.
+func TestDescribeSignedOut(t *testing.T) {
+	v := Describe(&agent.Status{State: agent.StateSignedOut}, true, time.Now())
+	if v.Headline != "Signed out" || !v.SignInNeeded || !v.SignedOut || v.SignedIn {
+		t.Errorf("%+v", v)
+	}
+	ok := Describe(&agent.Status{State: agent.StateOK, CertExpires: time.Now().Add(time.Hour)}, true, time.Now())
+	if !ok.SignedIn || ok.SignedOut {
+		t.Errorf("ok: %+v", ok)
+	}
+}

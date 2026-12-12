@@ -27,17 +27,37 @@ const (
 	extRefreshToken = "refresh-token@shoossh.org"
 	// extAccessToken asks the agent for an API access token.
 	extAccessToken = "access-token@shoossh.org"
+	// extSignOut makes the agent forget the refresh token and certificate.
+	extSignOut = "sign-out@shoossh.org"
 )
 
 // tokenHolder is the agent's in-memory refresh token.
 type tokenHolder struct {
-	g        *globalFlags
-	onChange func() // called when a new refresh token arrives
+	g         *globalFlags
+	onChange  func() // called when a new refresh token arrives
+	onSignOut func() // called after signing out
 
 	mu sync.Mutex // held across each refresh, so rotations don't race
 	rt *secret.Box
 	// why there is no refresh token, while rt is nil
 	why string
+	// signedOut: the user signed out, rather than never signing in
+	signedOut bool
+}
+
+// signOut forgets the refresh token. Access tokens already issued can't be
+// recalled, but the agent stops offering its certificate.
+func (h *tokenHolder) signOut() {
+	h.mu.Lock()
+	if h.rt != nil {
+		h.rt.Destroy()
+		h.rt = nil
+	}
+	h.why, h.signedOut = "signed out", true
+	h.mu.Unlock()
+	if h.onSignOut != nil {
+		h.onSignOut()
+	}
 }
 
 func (h *tokenHolder) set(rt []byte) error {
@@ -50,6 +70,7 @@ func (h *tokenHolder) set(rt []byte) error {
 		h.rt.Destroy()
 	}
 	h.rt = box
+	h.signedOut = false
 	h.mu.Unlock()
 	if h.onChange != nil {
 		h.onChange()
@@ -73,6 +94,9 @@ func (h *tokenHolder) accessToken(ctx context.Context, scopes []string, allowUnb
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.rt == nil && h.signedOut {
+		return nil, nil, nil, fmt.Errorf("%w: %w", agent.ErrSignInRequired, agent.ErrSignedOut)
+	}
 	if h.rt == nil {
 		why := h.why
 		if why == "" {
@@ -174,6 +198,10 @@ func (h *tokenHolder) serveExtensions(ctx context.Context, a *agent.Agent) {
 		defer clear(contents)
 		return nil, h.set(contents)
 	})
+	a.HandleExtension(extSignOut, func([]byte) ([]byte, error) {
+		h.signOut()
+		return nil, nil
+	})
 	a.HandleExtension(extAccessToken, func(contents []byte) ([]byte, error) {
 		var req accessTokenRequest
 		if err := json.Unmarshal(contents, &req); err != nil {
@@ -240,4 +268,14 @@ func tokenFromAgent(g *globalFlags, scopes []string, allowUnbound bool) (*entra.
 	}
 	return &entra.APIToken{AccessToken: reply.AccessToken, TokenType: reply.TokenType, Scope: reply.Scope,
 		ExpiresAt: reply.ExpiresAt, Binding: reply.Binding}, nil
+}
+
+// signOutOfAgent tells the running agent to forget the sign-in.
+func signOutOfAgent(g *globalFlags) error {
+	address := agentAddressFor(g)
+	if agent.Ping(address) != nil {
+		return errNoAgent
+	}
+	_, err := agent.CallExtension(address, extSignOut, nil)
+	return err
 }
