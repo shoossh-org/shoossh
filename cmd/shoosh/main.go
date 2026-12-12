@@ -137,8 +137,8 @@ With --api-scope, also runs step 2 and prints the API access token.`,
 				return fmt.Errorf("save session: %w", err)
 			}
 			fmt.Fprintf(stderr, "Signed in as %s\n", displayName(s))
-			if !res.RefreshTokenBound {
-				fmt.Fprintf(stderr, "Warning: Entra answered the sign-in with token_type %q, not %q-bound tokens; the refresh token may not be bound to the key.\n",
+			if !res.PoPHonoured {
+				fmt.Fprintf(stderr, "Warning: Entra answered the sign-in with token_type %q, so it isn't honouring the %s scheme for this app.\n",
 					res.LoginTokenType, scheme)
 			}
 
@@ -151,7 +151,7 @@ With --api-scope, also runs step 2 and prints the API access token.`,
 	f := cmd.Flags()
 	f.StringVar(&tenant, "tenant", os.Getenv("SHOOSH_TENANT"), "Entra directory (tenant) ID, a GUID")
 	f.StringVar(&clientID, "client-id", os.Getenv("SHOOSH_CLIENT_ID"), "application (client) ID of the public client app registration")
-	f.StringVar(&schemeName, "scheme", envOr("SHOOSH_SCHEME", "dpop"), "proof-of-possession scheme: dpop (RFC 9449) or shr (Entra signed HTTP request)")
+	f.StringVar(&schemeName, "scheme", envOr("SHOOSH_SCHEME", "shr"), "proof-of-possession scheme: shr (Entra signed HTTP request) or dpop (RFC 9449)")
 	f.StringVar(&prompt, "prompt", "select_account", "OIDC prompt parameter")
 	f.BoolVar(&noBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
 	addTokenFlags(f, &apiScopes, &jsonOut, &allowUnbound)

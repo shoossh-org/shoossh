@@ -87,8 +87,8 @@ func TestDPoPLoginThenAPIToken(t *testing.T) {
 	if res.Claims.PreferredUsername != "test@example.com" || res.Claims.Subject != "user-sub" {
 		t.Errorf("unexpected ID token claims: %+v", res.Claims)
 	}
-	if !res.RefreshTokenBound || res.LoginTokenType != "DPoP" {
-		t.Errorf("login token_type = %q, bound = %v; want DPoP-bound", res.LoginTokenType, res.RefreshTokenBound)
+	if !res.PoPHonoured || res.LoginTokenType != "DPoP" {
+		t.Errorf("login token_type = %q, honoured = %v; want DPoP", res.LoginTokenType, res.PoPHonoured)
 	}
 	if res.TokenEndpoint != f.tokenEndpoint() {
 		t.Errorf("token endpoint = %q", res.TokenEndpoint)
@@ -158,8 +158,8 @@ func TestBearerDowngradeIsReported(t *testing.T) {
 	p := newProver(t)
 	cfg := testConfig(t, f, SchemeDPoP)
 	res := login(t, f, cfg, p)
-	if res.RefreshTokenBound {
-		t.Error("login reported a bound refresh token from a Bearer response")
+	if res.PoPHonoured {
+		t.Error("login reported PoP honoured from a Bearer response")
 	}
 	tok, err := RequestAPIToken(context.Background(), cfg, p, res.TokenEndpoint, res.RefreshToken, []string{apiScope})
 	var nb *ErrNotBound
@@ -213,4 +213,11 @@ func TestLoginIgnoresOtherLocalhostCookies(t *testing.T) {
 		return nil
 	}
 	login(t, f, cfg, p)
+}
+
+func TestDefaultSchemeIsSHR(t *testing.T) {
+	var cfg Config
+	if got := cfg.scheme(); got != SchemeSHR {
+		t.Errorf("default scheme = %q, want %q", got, SchemeSHR)
+	}
 }

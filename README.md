@@ -2,7 +2,7 @@
 
 **SSH sign-in with short-lived, proof-of-possession access tokens, backed by a TPM key on Windows.**
 
-A Windows SSH agent signs you in once, renews short-lived proof-of-possession (PoP) access tokens in the background, and presents them to the SSH host inside an SSH certificate. One TPM-backed key serves both [DPoP](https://datatracker.ietf.org/doc/html/rfc9449) and SSH, and the private key never leaves the TPM.
+A Windows SSH agent signs you in once, renews short-lived proof-of-possession (PoP) access tokens in the background, and presents them to the SSH host inside an SSH certificate. One TPM-backed key both binds the access tokens and signs the SSH login, and the private key never leaves the TPM.
 
 Client and server both keep stock OpenSSH. shoosh adds two components:
 
@@ -27,19 +27,15 @@ sequenceDiagram
         T-->>A: Public key and key handle
         A->>I: Open browser for user sign-in
         I-->>A: Return authorization code via browser redirect
-        A->>T: Sign DPoP proof with TPM key
-        T-->>A: DPoP signature
-        A->>I: Exchange authorization code with DPoP proof
-        I-->>A: ID token and key-bound access and refresh tokens
-        Note over A: Use ID token for sign-in details and keep refresh token locally
+        A->>I: Exchange authorization code, naming the key (req_cnf)
+        I-->>A: ID token and refresh token
+        Note over A: Use ID token for sign-in details and keep refresh token in protected storage
     end
 
     rect rgb(236, 246, 238)
         Note over A,I: Background renewal before expiry
-        A->>T: Sign fresh DPoP proof with the same key
-        T-->>A: DPoP signature
-        A->>I: Send refresh token and signed proof
-        I-->>A: New PoP access token and replacement refresh token if rotated
+        A->>I: Send refresh token and API scope, naming the key (req_cnf)
+        I-->>A: PoP access token bound to the key, and replacement refresh token
         A->>A: Update SSH certificate with the new access token
     end
 
@@ -78,7 +74,7 @@ The current `shoosh` tool uses a software key in its place, behind the same `cry
 
 The agent opens the browser for an Entra sign-in: the OIDC authorization code flow with PKCE and a `http://localhost` redirect. It asks for `openid profile email offline_access`.
 
-When the agent exchanges the authorization code at Entra's token endpoint, it proves possession of the key. Entra returns:
+When the agent exchanges the authorization code at Entra's token endpoint, it names the key, as described in step 3. Entra returns:
 
 - an **ID token**, signed evidence of who authenticated. The agent uses it to show account details in its interface.
 - a **refresh token**, which the agent keeps for step 3.
@@ -91,18 +87,24 @@ Entra also returns an access token for Microsoft Graph, which the agent doesn't 
 
 The agent sends the refresh token back to the token endpoint with the API's scope, for example `api://shoosh-ssh/ssh.login`. An Entra refresh token can get access tokens for any API the app registration has permission to call, so this is how a public client exchanges its sign-in for an API token. (RFC 8693 token exchange and on-behalf-of need a confidential client.)
 
-Each request proves possession of the same key, using one of Entra's two proof-of-possession schemes:
+Each request asks for the access token to be bound to the key. shoossh supports two proof-of-possession schemes:
 
-| Scheme | How the request proves possession | Token Entra returns |
-|--------|-----------------------------------|---------------------|
-| **DPoP** ([RFC 9449](https://datatracker.ietf.org/doc/html/rfc9449)), the default | A `DPoP` header: a proof JWT signed by the key, carrying the server's nonce when Entra asks for one | `token_type` `DPoP`, with `cnf.jkt` set to the key's thumbprint |
-| **SHR** (signed HTTP request), Entra's older scheme used by MSAL | `token_type=pop` and `req_cnf` naming the key's thumbprint | `token_type` `pop`, with `cnf` naming the key |
+| Scheme | What the token request carries | Token returned |
+|--------|--------------------------------|----------------|
+| **SHR** (signed HTTP request), Entra's scheme used by MSAL. **The default.** | `token_type=pop` and `req_cnf`, which names the key's thumbprint | `token_type` `pop`, with `cnf.kid` set to the key's thumbprint |
+| **DPoP** ([RFC 9449](https://datatracker.ietf.org/doc/html/rfc9449)) | A `DPoP` header: a proof JWT signed by the key | `token_type` `DPoP`, with `cnf.jkt` set to the key's thumbprint |
 
 The agent checks every access token it gets. If the token type or `cnf` claim doesn't match the key, the agent rejects the token rather than use a bearer token in its place.
 
 Access tokens are short-lived. Before each one expires, the agent refreshes again and updates the SSH certificate it offers. When Entra rotates the refresh token, the agent keeps the new one. The tray app shows credential status, and prompts you to sign in again when silent renewal stops working.
 
-> **Not yet confirmed against a real tenant:** whether Entra honours DPoP for this kind of public client, and whether it binds the refresh token as well as the access token. If it binds the refresh token, a copied refresh token is useless on another computer. If not, the refresh token must also be protected at rest, for example with DPAPI.
+**Tested against a real tenant (December 2026):**
+
+- **SHR works.** The API access token came back as `token_type` `pop`, with `cnf.kid` equal to the key's thumbprint.
+- **Entra ignored DPoP.** For this public client it issued plain bearer tokens.
+- **The refresh token is not bound to the key.** With SHR, the token request only names the key, and nothing in it is signed by the key. Entra accepted the refresh token with a request naming a different key, and issued an access token bound to that key.
+
+So a stolen access token is useless without the key, but a stolen **refresh token** is enough to get access tokens for a key of the thief's own, and to log in. Entra refresh tokens last up to 90 days. The agent must keep the refresh token in protected storage: DPAPI at minimum, or a blob sealed to the TPM. Windows' own sign-in broker (WAM), which binds refresh tokens to the device, is the alternative to evaluate.
 
 ([MSAL: proof-of-possession tokens](https://learn.microsoft.com/en-us/entra/msal/dotnet/advanced/proof-of-possession-tokens))
 
@@ -112,10 +114,10 @@ The agent gives the SSH client a certificate that contains the current PoP acces
 
 1. checks the token's signature against Entra's published keys, and its issuer (`https://login.microsoftonline.com/<tenant-id>/v2.0`), tenant (`tid`), audience (the API's application ID) and expiry
 2. checks that the `scp` claim includes `ssh.login`
-3. checks that the key thumbprint in the token's `cnf` claim matches the certificate's public key
+3. checks that the key thumbprint in the token's `cnf` claim (`cnf.kid` for SHR) matches the certificate's public key
 4. applies the Unix-account policy to map the user to a local account, using a stable claim such as the object ID (`oid`) or the user principal name
 
-For the issuer and audience to look like this, the API app registration must issue v2 access tokens: set `api.requestedAccessTokenVersion` to `2` in its manifest (`accessTokenAcceptedVersion` in the older manifest format).
+For the issuer and audience to look like this, the API app registration must issue v2 access tokens: set `api.requestedAccessTokenVersion` to `2` in its manifest (`accessTokenAcceptedVersion` in the older manifest format). Without it, Entra issues v1 tokens, with issuer `https://sts.windows.net/<tenant-id>/` and the Application ID URI as the audience.
 
 OpenSSH then checks the normal login signature, which proves possession of that same key for this specific connection.
 ([opkssh](https://github.com/openpubkey/opkssh) is prior art for this approach.)
@@ -147,17 +149,17 @@ shoosh token --api-scope api://shoosh-ssh/ssh.login
 
 You can do both in one go with `shoosh login ... --api-scope api://shoosh-ssh/ssh.login`. `shoosh status` shows who is signed in and the key's thumbprint.
 
-**Proof-of-possession schemes.** `--scheme dpop` (the default) uses standard DPoP (RFC 9449). `--scheme shr` uses Entra's older signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. shoosh checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, shoosh refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
+**Proof-of-possession schemes.** `--scheme shr` (the default) uses Entra's signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. `--scheme dpop` uses standard DPoP (RFC 9449), which Entra ignored in testing. shoosh checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, shoosh refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
 
 ## Token roles
 
 | Token         | Bound to TPM key | Goes to        | Purpose                                         |
 |---------------|------------------|----------------|-------------------------------------------------|
 | ID token      | –                | Agent          | Sign-in and account details in the agent UI     |
-| Access token  | Yes (DPoP or SHR)| SSH host       | Short-lived authorization, carried in SSH cert  |
-| Refresh token | Not yet confirmed| Stays on agent | Silent renewal of access tokens                 |
+| Access token  | Yes (SHR)        | SSH host       | Short-lived authorization, carried in SSH cert  |
+| Refresh token | No               | Stays on agent | Silent renewal; must be kept in protected storage |
 
-## Why one key for both DPoP and SSH
+## Why one key for token binding and SSH
 
 Because the access token is bound to the same key that signs the SSH login:
 
@@ -169,5 +171,5 @@ Because the access token is bound to the same key that signs the SSH login:
 
 | Component      | Runs on   | Responsibility                                                                   |
 |----------------|-----------|----------------------------------------------------------------------------------|
-| Agent          | Windows   | TPM key, OIDC sign-in, DPoP refresh, SSH certificate, SSH agent, tray status UI  |
+| Agent          | Windows   | TPM key, OIDC sign-in, PoP token renewal, protected refresh-token storage, SSH certificate, SSH agent, tray status UI |
 | Token verifier | SSH host  | Token validation, key-thumbprint binding, Unix-account mapping                   |

@@ -6,13 +6,20 @@
 // token from step 1 to get an access token for an API the app registration has
 // permission to call. Both token requests prove possession of the same key.
 //
-// Entra offers two proof-of-possession schemes, and shoosh supports both:
+// shoosh supports two proof-of-possession schemes:
 //
+//   - SchemeSHR, the default: Entra's signed-HTTP-request PoP, as used by MSAL.
+//     Token requests carry token_type=pop and req_cnf naming the key, and Entra
+//     returns token_type "pop" with cnf.kid set to the key's thumbprint.
 //   - SchemeDPoP: standard DPoP (RFC 9449). Each token request carries a DPoP
-//     proof and Entra returns token_type "DPoP" with cnf.jkt in the access token.
-//   - SchemeSHR: Entra's signed-HTTP-request PoP, as used by MSAL. Token
-//     requests carry token_type=pop and req_cnf naming the key, and Entra
-//     returns token_type "pop".
+//     proof, and a server that supports it returns token_type "DPoP" with
+//     cnf.jkt. In testing (December 2026) Entra ignored DPoP for a public
+//     client and issued bearer tokens.
+//
+// Neither scheme binds Entra's refresh token to the key. With SHR the token
+// request only names the key and Entra can't check possession of it, so a
+// copied refresh token can get access tokens bound to any key. The refresh
+// token must be kept secret on its own.
 //
 // The login flow is adapted from OpenPubkey's StandardOp (Apache-2.0), the
 // provider opkssh uses, and uses the same zitadel/oidc client.
@@ -76,7 +83,7 @@ type Config struct {
 	TenantID string
 	// ClientID is the application (client) ID of a public client registration.
 	ClientID string
-	// Scheme is the proof-of-possession scheme. Defaults to SchemeDPoP.
+	// Scheme is the proof-of-possession scheme. Defaults to SchemeSHR.
 	Scheme Scheme
 
 	// Issuer overrides the issuer derived from TenantID. For tests.
@@ -106,7 +113,7 @@ func (c *Config) IssuerURL() string {
 
 func (c *Config) scheme() Scheme {
 	if c.Scheme == "" {
-		return SchemeDPoP
+		return SchemeSHR
 	}
 	return c.Scheme
 }

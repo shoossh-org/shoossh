@@ -41,10 +41,10 @@ type LoginResult struct {
 	RefreshToken string
 	// TokenEndpoint is the discovered token endpoint, for step 2.
 	TokenEndpoint string
-	// RefreshTokenBound reports whether Entra's response says the refresh
-	// token is bound to the key (token_type matched the scheme). Entra doesn't
-	// put the refresh token's binding anywhere a client can check it directly.
-	RefreshTokenBound bool
+	// PoPHonoured reports whether Entra answered the sign-in with the token
+	// type the scheme asks for, a sign that it honours the PoP request. It
+	// says nothing about the refresh token, which Entra doesn't bind.
+	PoPHonoured bool
 	// LoginTokenType is the token_type of the sign-in response.
 	LoginTokenType string
 }
@@ -214,7 +214,7 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 		TokenEndpoint:  tokenEndpoint,
 		LoginTokenType: tokens.TokenType,
 	}
-	result.RefreshTokenBound = tokens.TokenType != "" && equalFold(tokens.TokenType, scheme.expectedTokenType())
+	result.PoPHonoured = tokens.TokenType != "" && equalFold(tokens.TokenType, scheme.expectedTokenType())
 	return result, nil
 }
 

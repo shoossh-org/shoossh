@@ -12,9 +12,9 @@ import (
 // Session is the saved state of a sign-in.
 //
 // The refresh token is stored in plain text, protected only by file
-// permissions. It is bound to the key when Entra honours the PoP scheme, so a
-// copy is useless without the key. When the key moves into the TPM, the
-// refresh token should also move into DPAPI-protected storage.
+// permissions. Entra doesn't bind it to the key: anyone with a copy can get
+// access tokens bound to a key of their own. It must move into protected
+// storage (DPAPI, or a TPM-sealed blob) before shoosh is used for real.
 type Session struct {
 	TenantID      string    `json:"tenant_id"`
 	ClientID      string    `json:"client_id"`
