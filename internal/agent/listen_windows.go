@@ -45,7 +45,9 @@ func Listen(address string) (net.Listener, error) {
 		return nil, fmt.Errorf("agent: current user: %w", err)
 	}
 	// P: protected (no inherited entries). GA: generic all. SY: SYSTEM.
-	sddl := fmt.Sprintf("D:P(A;;GA;;;%s)(A;;GA;;;SY)", sid)
+	// O: the user owns it, even when elevated, whose default owner is
+	// Administrators: PuTTY refuses a Pageant pipe its user doesn't own.
+	sddl := fmt.Sprintf("O:%sD:P(A;;GA;;;%s)(A;;GA;;;SY)", sid, sid)
 	l, err := winio.ListenPipe(address, &winio.PipeConfig{SecurityDescriptor: sddl})
 	if err != nil {
 		return nil, fmt.Errorf("agent: listen on %s (is another shoossh agent running?): %w", address, err)

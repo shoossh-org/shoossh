@@ -12,5 +12,8 @@ import (
 // ErrPageantRunning means a real Pageant already has the window.
 var ErrPageantRunning = errors.New("Pageant is already running")
 
-// ServePageant is Windows only; elsewhere there's no Pageant to stand in for.
-func ServePageant(ctx context.Context, a sshagent.Agent) error { return nil }
+// ServePageantWindow is Windows only; elsewhere there's no Pageant.
+func ServePageantWindow(ctx context.Context, a sshagent.Agent) error { return nil }
+
+// PageantPipeNames is Windows only.
+func PageantPipeNames() ([]string, error) { return nil, nil }

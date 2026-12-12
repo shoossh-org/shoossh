@@ -2,6 +2,9 @@ package agent
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"io"
 
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -22,3 +25,23 @@ type oneShot struct {
 
 func (o *oneShot) Read(p []byte) (int, error)  { return o.r.Read(p) }
 func (o *oneShot) Write(p []byte) (int, error) { return o.w.Write(p) }
+
+// obfuscate is PuTTY's capi_obfuscate_string, with protect standing in
+// for CryptProtectMemory: s, NUL-terminated and zero-padded to a 16-byte
+// block, protected in place, then hashed with SHA-256 as an SSH string
+// (4-byte big-endian length, then the bytes), as lower-case hex.
+func obfuscate(s string, protect func([]byte) error) (string, error) {
+	const block = 16 // CRYPTPROTECTMEMORY_BLOCK_SIZE
+	n := (len(s) + 1 + block - 1) / block * block
+	b := make([]byte, n)
+	copy(b, s)
+	if err := protect(b); err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	var l [4]byte
+	binary.BigEndian.PutUint32(l[:], uint32(n))
+	h.Write(l[:])
+	h.Write(b)
+	return hex.EncodeToString(h.Sum(nil)), nil
+}

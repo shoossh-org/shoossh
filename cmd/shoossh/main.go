@@ -523,6 +523,10 @@ func printAgentStatus(out io.Writer, g *globalFlags) {
 		return
 	}
 	fmt.Fprintf(out, "Agent:          %s, on %s (pid %d)\n", st.State, st.Socket, st.PID)
+	if names, _ := agent.PageantPipeNames(); len(names) > 0 {
+		// Compare with the pipe a real Pageant makes, if PuTTY can't find it.
+		fmt.Fprintf(out, "PuTTY (Pageant): %s\n", strings.Join(names, ", "))
+	}
 	if !st.CertExpires.IsZero() {
 		fmt.Fprintf(out, "Certificate:    valid until %s\n", st.CertExpires.Local().Format(time.RFC1123))
 	} else {

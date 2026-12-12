@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -18,11 +20,16 @@ import (
 )
 
 // Pageant support: PuTTY, WinSCP and other PuTTY-based programs don't use
-// OpenSSH's agent pipe. They find Pageant through a hidden window, class
-// and title "Pageant", and send each request as WM_COPYDATA naming a file
-// mapping that holds it; the reply is written back into the same mapping.
-// Newer PuTTY tries a named pipe first and falls back to this, so this
-// alone serves every version. PuTTY accepts certificates from 0.78.
+// OpenSSH's agent pipe; they ask Pageant. PuTTY 0.75 and later (and 0.78
+// is needed for certificates anyway) first try Pageant's named pipe, which
+// PageantPipeNames computes and Listen serves: an access list, and PuTTY
+// checks the pipe is owned by the user before using it.
+//
+// Older clients find Pageant through a hidden window, class and title
+// "Pageant", and send each request as WM_COPYDATA naming a file mapping
+// that holds it. ServePageantWindow answers that, but only on request:
+// any program on the desktop can make a window with that name first, and
+// the client can't tell who answered.
 
 // ErrPageantRunning means a real Pageant already has the window.
 var ErrPageantRunning = errors.New("Pageant is already running, so PuTTY will use it rather than shoossh")
@@ -92,9 +99,10 @@ var (
 	wndProc     uintptr
 )
 
-// ServePageant answers Pageant clients for a until ctx is cancelled. It
-// returns ErrPageantRunning at once if a real Pageant is running.
-func ServePageant(ctx context.Context, a sshagent.Agent) error {
+// ServePageantWindow answers Pageant's window interface for a until ctx
+// is cancelled. It returns ErrPageantRunning at once if a real Pageant
+// is running.
+func ServePageantWindow(ctx context.Context, a sshagent.Agent) error {
 	name, _ := windows.UTF16PtrFromString(pageantName)
 	if h, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name))); h != 0 {
 		return ErrPageantRunning
@@ -259,3 +267,73 @@ func ownedByMe(h windows.Handle) bool {
 // mapped view) into a pointer. The memory isn't Go's, so the garbage
 // collector neither moves nor frees it.
 func foreign(u uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&u)) }
+
+var (
+	secur32           = windows.NewLazySystemDLL("secur32.dll")
+	advapi32          = windows.NewLazySystemDLL("advapi32.dll")
+	crypt32           = windows.NewLazySystemDLL("crypt32.dll")
+	procGetUserNameW  = advapi32.NewProc("GetUserNameW")
+	procCryptProtect  = crypt32.NewProc("CryptProtectMemory")
+	cryptCrossProcess = uintptr(1) // CRYPTPROTECTMEMORY_CROSS_PROCESS
+)
+
+// PageantPipeNames returns the named pipes PuTTY looks for Pageant at:
+// \\.\pipe\pageant.<user>.<suffix>. PuTTY's user name is the account's
+// user principal name up to the @ where Windows has one, else the local
+// user name; both are returned, as which applies depends on the account.
+func PageantPipeNames() ([]string, error) {
+	suffix, err := pageantSuffix()
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, u := range pageantUserNames() {
+		n := `\\.\pipe\pageant.` + u + "." + suffix
+		if !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return nil, errors.New("no user name for Pageant's pipe")
+	}
+	return names, nil
+}
+
+func pageantUserNames() []string {
+	var out []string
+	// The user principal name, cut at the @, as PuTTY's get_username.
+	n := uint32(256)
+	b := make([]uint16, n)
+	if err := windows.GetUserNameEx(windows.NameUserPrincipal, &b[0], &n); err == nil {
+		u := windows.UTF16ToString(b)
+		if i := strings.IndexByte(u, '@'); i >= 0 {
+			u = u[:i]
+		}
+		if u != "" {
+			out = append(out, u)
+		}
+	}
+	n = 257
+	b = make([]uint16, n)
+	if r, _, _ := procGetUserNameW.Call(uintptr(unsafe.Pointer(&b[0])), uintptr(unsafe.Pointer(&n))); r != 0 {
+		if u := windows.UTF16ToString(b); u != "" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// pageantSuffix is PuTTY's capi_obfuscate_string("Pageant"): the string,
+// NUL-terminated and zero-padded to CryptProtectMemory's block size,
+// encrypted with the per-user cross-process key, then SHA-256 over it as
+// an SSH string (a 4-byte length first), in lower-case hex. Only the same
+// user's processes get the same answer.
+func pageantSuffix() (string, error) {
+	return obfuscate("Pageant", func(b []byte) error {
+		r, _, err := procCryptProtect.Call(uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)), cryptCrossProcess)
+		if r == 0 {
+			return fmt.Errorf("CryptProtectMemory: %w", err)
+		}
+		return nil
+	})
+}

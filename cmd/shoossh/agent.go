@@ -58,6 +58,7 @@ type agentOptions struct {
 	address    string
 	margin     time.Duration
 	pageant    bool
+	window     bool
 }
 
 func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
@@ -65,7 +66,8 @@ func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
 	f.StringSliceVar(&o.principals, "principal", nil, "Unix account name(s) the certificate may log in as (default: the current user)")
 	f.StringVar(&o.address, "socket", "", `agent address: a named pipe on Windows (default \\.\pipe\shoossh-agent-<your SID>), a Unix socket elsewhere`)
 	f.DurationVar(&o.margin, "renew-before", 15*time.Minute, "how long before the certificate expires to renew it")
-	f.BoolVar(&o.pageant, "pageant", true, "on Windows, also answer PuTTY and other Pageant clients, unless a real Pageant is running")
+	f.BoolVar(&o.pageant, "pageant", true, "on Windows, also answer PuTTY and other Pageant clients on Pageant's named pipe, unless a real Pageant is running")
+	f.BoolVar(&o.window, "pageant-window", false, "on Windows, also answer Pageant's older window interface, which any program on the desktop could pose as")
 }
 
 // runAgent serves the agent and renews its certificate until ctx is
@@ -109,16 +111,28 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	defer l.Close()
 	go serve(ctx, l, a, logger)
 	if o.pageant && runtime.GOOS == "windows" {
+		names, err := agent.PageantPipeNames()
+		if err != nil {
+			logger.Printf("Pageant pipe: %v", err)
+		}
+		for _, name := range names {
+			pl, err := agent.Listen(name)
+			if err != nil {
+				// Created first-come: a real Pageant has it already.
+				logger.Printf("not answering PuTTY on %s: %v", name, err)
+				continue
+			}
+			defer pl.Close()
+			go serve(ctx, pl, a, logger)
+			logger.Printf("answering PuTTY as Pageant on %s", name)
+		}
+	}
+	if o.window && runtime.GOOS == "windows" {
 		go func() {
-			err := agent.ServePageant(ctx, a)
-			switch {
-			case errors.Is(err, agent.ErrPageantRunning):
-				logger.Printf("%v", err)
-			case err != nil:
-				logger.Printf("Pageant: %v", err)
+			if err := agent.ServePageantWindow(ctx, a); err != nil {
+				logger.Printf("Pageant window: %v", err)
 			}
 		}()
-		logger.Printf("also answering PuTTY as Pageant, unless a real Pageant is running")
 	}
 
 	logger.Printf("listening on %s; certificates for %s", address, strings.Join(principals(), ", "))
