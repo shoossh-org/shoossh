@@ -34,6 +34,7 @@ const (
 
 func newTrayCmd(g *globalFlags) *cobra.Command {
 	var opts agentOptions
+	var quiet bool
 	cmd := &cobra.Command{
 		Use:   "tray",
 		Short: "Show shoossh in the notification area, running the agent",
@@ -47,7 +48,12 @@ starts its own if that one stops.
 Logs go to tray.log in the shoossh directory. On Windows, build it without a
 console window:
   go build -ldflags -H=windowsgui -o shoossh-tray.exe ./cmd/shoossh
-A binary called shoossh-tray runs the tray when started without a command.`,
+A binary called shoossh-tray runs the tray when started without a command.
+
+With --quiet-until-set-up, as the Linux package's autostart entry uses, a tray
+with nothing set up doesn't open Settings by itself: it waits for someone to
+choose Settings… or Sign in…. That suits computers where not everyone uses
+shoossh.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			logger, closeLog, err := openTrayLog(g, cmd.ErrOrStderr())
 			if err != nil {
@@ -62,7 +68,7 @@ A binary called shoossh-tray runs the tray when started without a command.`,
 			defer release()
 			ctx, cancel := context.WithCancel(cmd.Context())
 			defer cancel()
-			t := &trayApp{g: g, opts: opts, logger: logger, ctx: ctx, cancel: cancel,
+			t := &trayApp{g: g, opts: opts, quiet: quiet, logger: logger, ctx: ctx, cancel: cancel,
 				changed: make(chan struct{}, 1)}
 			t.settings = &settingsPage{t: t}
 			logger.Printf("tray starting: shoossh %s", currentBuild())
@@ -74,6 +80,7 @@ A binary called shoossh-tray runs the tray when started without a command.`,
 		},
 	}
 	addAgentFlags(cmd, &opts)
+	cmd.Flags().BoolVar(&quiet, "quiet-until-set-up", false, "don't open Settings by itself while nothing is set up; wait to be asked")
 	return cmd
 }
 
@@ -82,6 +89,7 @@ A binary called shoossh-tray runs the tray when started without a command.`,
 type trayApp struct {
 	g      *globalFlags
 	opts   agentOptions
+	quiet  bool // --quiet-until-set-up
 	logger *log.Logger
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -277,11 +285,16 @@ func (t *trayApp) refresh() {
 	// Without running: on a fresh install there's no key yet, so no agent;
 	// the first sign-in creates the key and starts it.
 	if v.SignInNeeded && !v.SignedOut && !signingIn && !t.autoSignInDone {
-		if _, err := t.signInOptions(); errors.Is(err, errNoSettings) {
+		_, err := t.signInOptions()
+		switch autoStart(err, t.quiet) {
+		case autoOpenSettings:
 			// First run: nothing set up yet, so open Settings, once.
 			t.autoSignInDone = true
 			t.settings.open()
-		} else if err == nil {
+		case autoWait:
+			t.autoSignInDone = true
+			t.logger.Printf("nothing set up yet; waiting for Settings… or Sign in…")
+		case autoSignIn:
 			t.autoSignInDone = true
 			t.logger.Printf("signing in automatically, as the agent holds no refresh token")
 			t.startSignIn()
@@ -333,6 +346,31 @@ func (t *trayApp) refresh() {
 		t.renew.Enable()
 	} else {
 		t.renew.Hide() // another process's agent renews by itself; or it can't help
+	}
+}
+
+// autoAction is what a tray whose agent needs a sign-in does by itself.
+type autoAction int
+
+const (
+	autoNothing      autoAction = iota // the settings are unusable: the menu says why
+	autoOpenSettings                   // nothing set up: open Settings
+	autoWait                           // nothing set up, but quiet: wait to be asked
+	autoSignIn                         // set up: sign in
+)
+
+// autoStart decides autoAction from signInOptions' error and
+// --quiet-until-set-up.
+func autoStart(settingsErr error, quiet bool) autoAction {
+	switch {
+	case settingsErr == nil:
+		return autoSignIn
+	case !errors.Is(settingsErr, errNoSettings):
+		return autoNothing
+	case quiet:
+		return autoWait
+	default:
+		return autoOpenSettings
 	}
 }
 

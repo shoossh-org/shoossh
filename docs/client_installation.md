@@ -83,7 +83,9 @@ The `shoossh` package starts the tray app every time someone logs in to a deskto
 shoossh tray
 ```
 
-It works on desktops that support tray icons through StatusNotifierItem: KDE, and GNOME with the AppIndicator extension. Elsewhere the agent still runs, but there's no icon to click. The first time it runs, it opens its **Settings** page in your browser, as on Windows: enter the three values, then **Save and sign in**.
+It works on desktops that support tray icons through StatusNotifierItem: KDE, and GNOME with the AppIndicator extension. Elsewhere the agent still runs, but there's no icon to click.
+
+Started at login, the tray stays quiet until shoossh is set up, so people on the computer who don't use shoossh aren't bothered by it. To set it up, click the shoossh icon and choose **Settings…**. Enter the three values, then choose **Save and sign in**. From then on, it signs you in by itself at each login. Started by hand with `shoossh tray`, it opens Settings by itself, as on Windows. If an administrator has set the values in `/etc/shoossh/client.json`, there's nothing to set up, and it signs in by itself.
 
 To stop it starting for you, turn it off in your desktop's startup or autostart settings. That writes a copy in `~/.config/autostart` that hides the system-wide entry for you only. To turn it off yourself, create `~/.config/autostart/shoossh-tray.desktop` containing:
 
