@@ -74,12 +74,57 @@ flowchart LR
 
 The thick arrow is the only trust in the system. Servers fetch Entra's public signing keys and cache them, but don't contact Microsoft for each login, so logins keep working if Microsoft is briefly unreachable.
 
+## Granting access
+
+Granting access is what shoossh is for. Nobody can log in to a server until it has a **grant** for them. A grant names one person and one account on that server: *this person may log in as `root`*. The person is named by their Entra identity, which is their tenant ID and object ID, plus their user name (UPN). These IDs are permanent and never reused, so a grant can't pass to someone else who later gets the same name.
+
+Each person can find their own identity with `shoossh status` on their computer, as a line ready to paste:
+
+```
+Identity:       <tenant-id>:<object-id> alice@example.com
+```
+
+A server reads grants from two places.
+
+### Server-wide grants, managed by the administrator
+
+`/etc/shoossh/verifier.conf` lists grants for any account on the server, one `allow` line each:
+
+```
+allow  root   <tenant-id>:<object-id> alice@example.com
+allow  deploy <tenant-id>:<object-id> bob@example.com
+```
+
+Only root can change this file. Use it when access is decided centrally: write it with your configuration management tool, or preseed it when the package is installed on many servers.
+
+### Per-account grants, managed by the account's owner
+
+`~/.shoossh/authorized_identities` in an account's home folder lists who may log in as that account, much like `~/.ssh/authorized_keys`:
+
+```
+# who may log in as me
+<tenant-id>:<object-id> alice@example.com  laptop
+<tenant-id>:<object-id> carol@example.com  covering while I'm away
+```
+
+The account's owner decides who goes in it, so people can share their own account without asking an administrator. For root, this is `/root/.shoossh/authorized_identities`. The file is ignored if anyone other than the owner, or root, could change it, as `sshd` does with `authorized_keys`. An administrator can turn these files off for the whole server.
+
+### Limits that apply to every grant
+
+A grant is necessary, but it isn't always enough. A server can also require any of these, and no grant gets around them:
+
+- **an Entra app role** for any login at all, such as `SSH.Prod` for production servers;
+- **membership of a group**, such as `shoossh-users`, for the account being logged in to, so the server opts accounts in;
+- **an extra Entra app role for privileged accounts**, such as root, system accounts and members of `sudo`, so it can be time-limited with Privileged Identity Management.
+
+Removing a role in Entra takes effect on every server within the hour. The user name in a grant must also still match. When someone is renamed, an app role can let them in while their grants are updated.
+
 ## What setting it up involves
 
 - **In Entra:** one app registration, which shoossh signs in with and which exposes the API your servers accept.
 - **On each Windows computer:** install the MSI. It needs no administrator rights, and settings can be pushed by Group Policy or Intune.
 - **On each Linux server:** install the Debian package, which asks a few questions and configures `sshd`. A test package can run shoossh on a separate port first, so you can't lock yourself out.
-- **Grant access:** add a line per person to the server's configuration, or let users list who may log in as them, as with `authorized_keys`.
+- **Grant access:** server-wide, per account, or both, as described in [Granting access](#granting-access).
 - **Close the side door:** `sshd` still accepts keys in `authorized_keys` unless you turn them off. Once shoossh works, the package can do that, with a login banner telling people why their key isn't accepted.
 
 ## Status
