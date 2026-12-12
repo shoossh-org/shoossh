@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shoossh settings</title>
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --ink:#1b1f2a; --muted:#5d6475; --line:#d9dce6;
+          --accent:#5b8cff; --accent-ink:#fff; --bad:#c2410c; --good:#2e9e5b;
+          --shadow:0 10px 40px rgba(27,31,42,.10); }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#11131a; --card:#1a1d27; --ink:#eef0f6; --muted:#9aa1b4; --line:#2e3342;
+            --accent:#6f9bff; --bad:#fb923c; --good:#4ade80; --shadow:0 10px 40px rgba(0,0,0,.45); }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg);
+         color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { width:min(560px, calc(100vw - 32px)); margin:32px 0; padding:32px; background:var(--card);
+         border-radius:20px; box-shadow:var(--shadow); }
+  h1 { margin:0 0 4px; font-size:1.5rem; }
+  .lead { margin:0 0 24px; color:var(--muted); }
+  label { display:block; font-weight:600; margin-top:18px; }
+  input { width:100%; margin-top:6px; padding:10px 12px; font:inherit; color:var(--ink);
+          background:var(--bg); border:1px solid var(--line); border-radius:10px; }
+  input:focus { outline:2px solid var(--accent); outline-offset:1px; }
+  input[readonly] { color:var(--muted); }
+  .hint { margin:6px 0 0; font-size:.875rem; color:var(--muted); overflow-wrap:anywhere; }
+  .error { color:var(--bad); }
+  .banner { padding:10px 14px; border-radius:10px; margin-bottom:8px; }
+  .banner.good { background:color-mix(in srgb, var(--good) 15%, transparent); }
+  .banner.bad  { background:color-mix(in srgb, var(--bad) 15%, transparent); }
+  .buttons { display:flex; gap:12px; margin-top:28px; flex-wrap:wrap; }
+  button { font:inherit; font-weight:600; padding:10px 18px; border-radius:10px; cursor:pointer;
+           border:1px solid var(--line); background:transparent; color:var(--ink); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); }
+  code { font-size:.9em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>shoossh settings</h1>
+  <p class="lead">Where to sign in, and which accounts to log in as on SSH hosts.</p>
+  {{if .Saved}}<p class="banner good" role="status">{{.Saved}}</p>{{end}}
+  {{range .Problems}}<p class="banner bad" role="alert">{{.}}</p>{{end}}
+  {{if .Done}}
+  <p>You can close this page.</p>
+  {{else}}
+  <form method="post" action="{{.Action}}">
+    {{range .Fields}}
+    <label for="{{.Name}}">{{.Label}}</label>
+    <input id="{{.Name}}" name="{{.Name}}" value="{{.Value}}" placeholder="{{.Placeholder}}"
+      autocomplete="off" spellcheck="false" {{if .Locked}}readonly{{end}}>
+    {{if .Error}}<p class="hint error">{{.Error}}</p>{{end}}
+    <p class="hint">{{.Hint}}</p>
+    {{end}}
+    <div class="buttons">
+      <button class="primary" name="action" value="save-sign-in">Save and sign in</button>
+      <button name="action" value="save">Save</button>
+    </div>
+  </form>
+  {{end}}
+</main>
+</body>
+</html>

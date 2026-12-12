@@ -1,0 +1,54 @@
+//go:build windows
+
+package settings
+
+import (
+	"errors"
+
+	"golang.org/x/sys/windows/registry"
+)
+
+// PolicyKey is where Group Policy or Intune sets locked values, under
+// HKEY_LOCAL_MACHINE; InstallKey is where the installer writes defaults,
+// under HKEY_CURRENT_USER. Values: TenantId, ClientId, ApiScope and
+// Principals (accounts separated by spaces or commas), as strings.
+const (
+	PolicyKey  = `SOFTWARE\Policies\shoossh`
+	InstallKey = `SOFTWARE\shoossh`
+)
+
+func policySettings() (Settings, error)  { return readKey(registry.LOCAL_MACHINE, PolicyKey) }
+func installSettings() (Settings, error) { return readKey(registry.CURRENT_USER, InstallKey) }
+
+func readKey(root registry.Key, path string) (Settings, error) {
+	k, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return Settings{}, nil
+	} else if err != nil {
+		return Settings{}, err
+	}
+	defer k.Close()
+	get := func(name string) string {
+		if v, _, err := k.GetStringValue(name); err == nil {
+			return v
+		}
+		if vs, _, err := k.GetStringsValue(name); err == nil {
+			return joinList(vs)
+		}
+		return ""
+	}
+	return Settings{
+		Tenant:     get("TenantId"),
+		ClientID:   get("ClientId"),
+		APIScope:   get("ApiScope"),
+		Principals: SplitList(get("Principals")),
+	}, nil
+}
+
+func joinList(vs []string) string {
+	s := ""
+	for _, v := range vs {
+		s += v + " "
+	}
+	return s
+}

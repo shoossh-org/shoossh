@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/shoossh-org/shoossh/internal/settings"
 	"io"
 	"io/fs"
 	"os"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 
 	"github.com/openpubkey/openpubkey/util"
 	"github.com/shoossh-org/shoossh/internal/agent"
@@ -138,14 +138,23 @@ tray), which keeps it only in memory; it is never written to disk.
 With --api-scope, also runs step 2 and prints the API access token. That
 works without an agent, but the sign-in then lasts only for this command.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Unset flags come from the settings: the tray's Settings page,
+			// the organisation's policy, the installer, the environment.
+			r, _ := settings.Load(g.dir)
+			if tenant == "" {
+				tenant = r.Tenant
+			}
+			if clientID == "" {
+				clientID = r.ClientID
+			}
 			if tenant == "" || clientID == "" {
-				return errors.New("--tenant and --client-id are required (or set SHOOSSH_TENANT and SHOOSSH_CLIENT_ID)")
+				return errors.New("no tenant or client ID: set them in the tray's Settings, or give --tenant and --client-id (or SHOOSSH_TENANT and SHOOSSH_CLIENT_ID)")
 			}
 			var err error
-			if tenant, err = checkGUID("the tenant ID (--tenant, SHOOSSH_TENANT)", tenant); err != nil {
+			if tenant, err = settings.CheckGUID("the tenant ID (--tenant, SHOOSSH_TENANT)", tenant); err != nil {
 				return err
 			}
-			if clientID, err = checkGUID("the client ID (--client-id, SHOOSSH_CLIENT_ID)", clientID); err != nil {
+			if clientID, err = settings.CheckGUID("the client ID (--client-id, SHOOSSH_CLIENT_ID)", clientID); err != nil {
 				return err
 			}
 			scheme, err := entra.ParseScheme(schemeName)
@@ -197,8 +206,8 @@ works without an agent, but the sign-in then lasts only for this command.`,
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&tenant, "tenant", getenv("SHOOSSH_TENANT"), "Entra directory (tenant) ID, a GUID")
-	f.StringVar(&clientID, "client-id", getenv("SHOOSSH_CLIENT_ID"), "application (client) ID of the public client app registration")
+	f.StringVar(&tenant, "tenant", "", "Entra directory (tenant) ID, a GUID (default: from the settings)")
+	f.StringVar(&clientID, "client-id", "", "application (client) ID of the public client app registration (default: from the settings)")
 	f.StringVar(&schemeName, "scheme", envOr("SHOOSSH_SCHEME", "shr"), "proof-of-possession scheme: shr (Entra signed HTTP request) or dpop (RFC 9449)")
 	f.StringVar(&prompt, "prompt", entra.PromptAuto, "OIDC prompt parameter: auto (none sent, so the browser's Microsoft session can sign you in silently), select_account to choose an account, or login")
 	f.StringVar(&keyStore, "key-store", envOr("SHOOSSH_KEY_STORE", "auto"), "where to keep the key: auto (TPM if available), tpm, or software")
@@ -260,10 +269,14 @@ func keepScopes(g *globalFlags, o signInOptions) []string {
 		return o.apiScopes
 	}
 	old, err := session.Load(g.sessionPath())
-	if err != nil || !strings.EqualFold(old.TenantID, o.tenant) || !strings.EqualFold(old.ClientID, o.clientID) {
-		return nil
+	if err == nil && strings.EqualFold(old.TenantID, o.tenant) && strings.EqualFold(old.ClientID, o.clientID) && len(old.APIScopes) > 0 {
+		return old.APIScopes
 	}
-	return old.APIScopes
+	// A new app, or the first sign-in: the API scope from the settings.
+	if r, _ := settings.Load(g.dir); r.APIScope != "" {
+		return []string{r.APIScope}
+	}
+	return nil
 }
 
 // envPort reads SHOOSSH_REDIRECT_PORT; 0 if unset or not a number.
@@ -519,39 +532,6 @@ func printAgentStatus(out io.Writer, g *globalFlags) {
 	if st.State != agent.StateOK && st.LastError != "" {
 		fmt.Fprintf(out, "Last error:     %s\n", st.LastError)
 	}
-}
-
-// cleanSetting removes what copying and pasting a value tends to bring
-// along: surrounding spaces, control characters and invisible Unicode
-// format characters (zero-width spaces, byte order marks). The result is
-// still checked, so this can't turn a wrong value into an accepted one.
-func cleanSetting(v string) string {
-	v = strings.Map(func(r rune) rune {
-		if r == ' ' || (r >= 0x20 && r != 0x7f && !unicode.Is(unicode.Cf, r)) {
-			return r
-		}
-		return -1
-	}, v)
-	return strings.TrimSpace(v)
-}
-
-// checkGUID cleans an Entra ID given as a setting and checks that it's a
-// GUID, so a bad value fails here, not later inside a URL.
-func checkGUID(what, v string) (string, error) {
-	v = cleanSetting(v)
-	if authid.IsGUID(v) {
-		return strings.ToLower(v), nil
-	}
-	return "", fmt.Errorf("%s is %q, which isn't a GUID like 00000000-0000-0000-0000-000000000000", what, v)
-}
-
-// checkScope cleans an API scope given as a setting and checks it.
-func checkScope(v string) (string, error) {
-	v = cleanSetting(v)
-	if v == "" || strings.Contains(v, " ") {
-		return "", fmt.Errorf("the API scope (SHOOSSH_API_SCOPE) is %q, which isn't a scope like api://<app-id>/ssh.login", v)
-	}
-	return v, nil
 }
 
 func newLogoutCmd(g *globalFlags) *cobra.Command {

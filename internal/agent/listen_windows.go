@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -11,20 +12,38 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// DefaultAddress is the agent's named pipe. It isn't OpenSSH's own
-// \\.\pipe\openssh-ssh-agent, so it works alongside the Windows ssh-agent
-// service. Point ssh at it with SSH_AUTH_SOCK or IdentityAgent.
-func DefaultAddress(string) string { return `\\.\pipe\shoossh-agent` }
+// LegacyAddress is the pipe name before it was made per user; the tray
+// moves SSH_AUTH_SOCK off it.
+const LegacyAddress = `\\.\pipe\shoossh-agent`
+
+// DefaultAddress is the agent's named pipe, named for the user's SID:
+// pipe names are machine-wide, so on a shared computer each user needs
+// their own. It isn't OpenSSH's \\.\pipe\openssh-ssh-agent, so it works
+// alongside the Windows ssh-agent service. Point ssh at it with
+// SSH_AUTH_SOCK or IdentityAgent.
+func DefaultAddress(string) string {
+	sid, err := currentSID()
+	if err != nil {
+		return LegacyAddress
+	}
+	return LegacyAddress + "-" + sid
+}
+
+func currentSID() (string, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return "", err
+	}
+	return user.User.Sid.String(), nil
+}
 
 // Listen creates the agent's named pipe. Only the current user, and SYSTEM,
 // can connect: the pipe's DACL grants nobody else access.
 func Listen(address string) (net.Listener, error) {
-	token := windows.GetCurrentProcessToken()
-	user, err := token.GetTokenUser()
+	sid, err := currentSID()
 	if err != nil {
 		return nil, fmt.Errorf("agent: current user: %w", err)
 	}
-	sid := user.User.Sid.String()
 	// P: protected (no inherited entries). GA: generic all. SY: SYSTEM.
 	sddl := fmt.Sprintf("D:P(A;;GA;;;%s)(A;;GA;;;SY)", sid)
 	l, err := winio.ListenPipe(address, &winio.PipeConfig{SecurityDescriptor: sddl})
@@ -43,8 +62,52 @@ func Ping(address string) error {
 	return c.Close()
 }
 
-// Dial connects to the agent's named pipe.
+// Dial connects to the agent's named pipe, and checks that the process
+// serving it runs as the current user. Anyone can create a pipe with a
+// name nobody has taken yet, so without this another user's program could
+// pose as the agent and be handed a refresh token.
 func Dial(address string) (net.Conn, error) {
 	timeout := time.Second
-	return winio.DialPipe(address, &timeout)
+	c, err := winio.DialPipe(address, &timeout)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkServerIsMe(c); err != nil {
+		c.Close()
+		return nil, fmt.Errorf("agent: %s: %w", address, err)
+	}
+	return c, nil
+}
+
+func checkServerIsMe(c net.Conn) error {
+	f, ok := c.(interface{ Fd() uintptr })
+	if !ok {
+		return errors.New("can't check who serves the pipe")
+	}
+	var pid uint32
+	if err := windows.GetNamedPipeServerProcessId(windows.Handle(f.Fd()), &pid); err != nil {
+		return fmt.Errorf("pipe server process: %w", err)
+	}
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return fmt.Errorf("open pipe server process %d: %w", pid, err)
+	}
+	defer windows.CloseHandle(p)
+	var token windows.Token
+	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &token); err != nil {
+		return fmt.Errorf("pipe server process %d: %w", pid, err)
+	}
+	defer token.Close()
+	them, err := token.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	me, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	if !windows.EqualSid(them.User.Sid, me.User.Sid) {
+		return fmt.Errorf("served by another user's process (%s), not yours; refusing to use it", them.User.Sid)
+	}
+	return nil
 }

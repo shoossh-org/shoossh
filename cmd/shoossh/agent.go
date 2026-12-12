@@ -38,8 +38,8 @@ working, the agent waits for a new sign-in and carries on.
 The key never leaves the agent: ssh asks the agent to sign each login.
 
 Point ssh at the agent:
-  Windows:  set SSH_AUTH_SOCK=\\.\pipe\shoossh-agent
-            (or IdentityAgent \\.\pipe\shoossh-agent in ~/.ssh/config)
+  Windows:  the tray sets SSH_AUTH_SOCK to the agent's pipe,
+            \\.\pipe\shoossh-agent-<your SID>; 'shoossh status' shows it
   Linux:    export SSH_AUTH_SOCK=<socket shown at startup>`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			logger := log.New(cmd.ErrOrStderr(), "shoossh agent: ", log.LstdFlags)
@@ -61,7 +61,7 @@ type agentOptions struct {
 func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
 	f := cmd.Flags()
 	f.StringSliceVar(&o.principals, "principal", nil, "Unix account name(s) the certificate may log in as (default: the current user)")
-	f.StringVar(&o.address, "socket", "", `agent address: a named pipe on Windows (default \\.\pipe\shoossh-agent), a Unix socket elsewhere`)
+	f.StringVar(&o.address, "socket", "", `agent address: a named pipe on Windows (default \\.\pipe\shoossh-agent-<your SID>), a Unix socket elsewhere`)
 	f.DurationVar(&o.margin, "renew-before", 15*time.Minute, "how long before the certificate expires to renew it")
 }
 
@@ -70,9 +70,17 @@ func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
 // every renewal attempt.
 func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.Logger,
 	ready func(address string, r *agent.Renewer), onStatus func(agent.Status)) error {
-	principals, err := defaultPrincipals(o.principals)
-	if err != nil {
-		return err
+	// Read again for each certificate, so a change in Settings applies at
+	// the next renewal; --principal, if given, always wins.
+	principals := func() []string {
+		p, err := defaultPrincipals(g, o.principals)
+		if err != nil {
+			logger.Printf("%v", err)
+		}
+		return p
+	}
+	if len(principals()) == 0 {
+		return errors.New("no account to log in as: set one in Settings, or give --principal")
 	}
 	key, err := openKey(g)
 	if err != nil {
@@ -98,7 +106,7 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	defer l.Close()
 	go serve(ctx, l, a, logger)
 
-	logger.Printf("listening on %s; certificates for %s", address, strings.Join(principals, ", "))
+	logger.Printf("listening on %s; certificates for %s", address, strings.Join(principals(), ", "))
 
 	pid := os.Getpid()
 	last := agent.State("")
@@ -170,7 +178,7 @@ func logStatus(logger *log.Logger, s agent.Status, last agent.State) {
 // issuer returns the agent's way of getting a new certificate, from the
 // refresh token it holds in memory. A new sign-in is handed over through
 // extRefreshToken and used at once.
-func issuer(h *tokenHolder, principals []string) func(context.Context) (*agent.Issued, error) {
+func issuer(h *tokenHolder, principals func() []string) func(context.Context) (*agent.Issued, error) {
 	return func(ctx context.Context) (*agent.Issued, error) {
 		tok, s, key, err := h.accessToken(ctx, nil, false)
 		if err != nil {
@@ -179,7 +187,7 @@ func issuer(h *tokenHolder, principals []string) func(context.Context) (*agent.I
 		cert, err := sshcert.New(key, sshcert.Options{
 			AccessToken: tok.AccessToken,
 			KeyID:       certKeyID(s),
-			Principals:  principals,
+			Principals:  principals(),
 			ValidBefore: tok.ExpiresAt,
 		})
 		if err != nil {

@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/shoossh-org/shoossh/internal/entra"
 	"github.com/shoossh-org/shoossh/internal/keystore"
 	"github.com/shoossh-org/shoossh/internal/session"
+	"github.com/shoossh-org/shoossh/internal/settings"
 	"github.com/shoossh-org/shoossh/internal/tray"
 	"github.com/spf13/cobra"
 )
@@ -52,11 +54,19 @@ A binary called shoossh-tray runs the tray when started without a command.`,
 				return err
 			}
 			defer closeLog()
+			release, first := singleInstance()
+			if !first {
+				logger.Printf("the tray is already running")
+				return nil
+			}
+			defer release()
 			ctx, cancel := context.WithCancel(cmd.Context())
 			defer cancel()
 			t := &trayApp{g: g, opts: opts, logger: logger, ctx: ctx, cancel: cancel,
 				changed: make(chan struct{}, 1)}
+			t.settings = &settingsPage{t: t}
 			logger.Printf("tray starting")
+			pointSSHAtAgent(logger, t.agentAddress())
 			systray.Run(t.onReady, t.onExit)
 			t.wg.Wait()
 			logger.Printf("tray stopped")
@@ -78,7 +88,8 @@ type trayApp struct {
 	wg     sync.WaitGroup
 
 	headline, detail, note *systray.MenuItem
-	signOut                *systray.MenuItem
+	signOut, settingsItem  *systray.MenuItem
+	settings               *settingsPage
 	// headlineDot and detailDot are the dots shown, set only on a change:
 	// on Windows each SetIcon writes a file and rebuilds the item.
 	headlineDot, detailDot tray.Dot
@@ -108,6 +119,7 @@ func (t *trayApp) onReady() {
 	systray.AddSeparator()
 	t.signIn = systray.AddMenuItem("Sign in…", "Sign in to Entra again in your browser")
 	t.signOut = systray.AddMenuItem("Sign out", "Forget the sign-in: SSH logins need a new sign-in")
+	t.settingsItem = systray.AddMenuItem("Settings…", "Tenant, app and the accounts to log in as")
 	t.renew = systray.AddMenuItem("Renew now", "Get a new certificate now")
 	systray.AddSeparator()
 	openLog := systray.AddMenuItem("Open log", "Open tray.log")
@@ -129,6 +141,8 @@ func (t *trayApp) onReady() {
 			case <-t.changed:
 			case <-t.signIn.ClickedCh:
 				t.startSignIn()
+			case <-t.settingsItem.ClickedCh:
+				t.settings.open()
 			case <-t.signOut.ClickedCh:
 				t.mu.Lock()
 				t.autoSignInDone = true // stay signed out until asked
@@ -156,7 +170,21 @@ func (t *trayApp) onReady() {
 	}()
 }
 
-func (t *trayApp) onExit() { t.cancel() }
+func (t *trayApp) onExit() {
+	t.settings.close()
+	t.cancel()
+}
+
+// settingsChanged applies saved settings: a new certificate now, for the
+// accounts to log in as, and a redrawn menu.
+func (t *trayApp) settingsChanged() {
+	t.mu.Lock()
+	if t.renewer != nil {
+		t.renewer.Kick()
+	}
+	t.mu.Unlock()
+	t.poke()
+}
 
 func (t *trayApp) poke() {
 	select {
@@ -243,8 +271,14 @@ func (t *trayApp) refresh() {
 	// The refresh token is only ever in memory, so a newly started agent
 	// needs a sign-in: start one by itself, once, instead of waiting for a
 	// click.
-	if v.SignInNeeded && !v.SignedOut && running && !signingIn && !t.autoSignInDone {
-		if _, err := t.signInOptions(); err == nil {
+	// Without running: on a fresh install there's no key yet, so no agent;
+	// the first sign-in creates the key and starts it.
+	if v.SignInNeeded && !v.SignedOut && !signingIn && !t.autoSignInDone {
+		if _, err := t.signInOptions(); errors.Is(err, errNoSettings) {
+			// First run: nothing set up yet, so open Settings, once.
+			t.autoSignInDone = true
+			t.settings.open()
+		} else if err == nil {
 			t.autoSignInDone = true
 			t.logger.Printf("signing in automatically, as the agent holds no refresh token")
 			t.startSignIn()
@@ -268,13 +302,15 @@ func (t *trayApp) refresh() {
 		t.signIn.SetTitle("Signing in…")
 		t.signIn.Disable()
 	} else if _, err := t.signInOptions(); err != nil {
-		// Say what's wrong; clicking again can't help until it's fixed.
-		if err.Error() == "no saved sign-in settings" {
-			t.signIn.SetTitle("Sign in… (set SHOOSSH_TENANT, SHOOSSH_CLIENT_ID and SHOOSSH_API_SCOPE)")
+		if errors.Is(err, errNoSettings) {
+			// Clicking opens Settings first.
+			t.signIn.SetTitle("Sign in… (set up first)")
+			t.signIn.Enable()
 		} else {
+			// Say what's wrong; clicking again can't help until it's fixed.
 			t.signIn.SetTitle("Sign in… (" + shorten(err.Error()) + ")")
+			t.signIn.Disable()
 		}
-		t.signIn.Disable()
 	} else {
 		title := "Sign in again…"
 		if v.SignInNeeded {
@@ -297,38 +333,43 @@ func (t *trayApp) refresh() {
 	}
 }
 
-// signInOptions reuses the saved sign-in's tenant, app, scheme and API
-// scopes, and keeps the key where it is.
+// errNoSettings: there's no tenant, client ID or API scope yet, so signing
+// in starts with the Settings page.
+var errNoSettings = errors.New("no sign-in settings yet")
+
+// signInOptions takes the tenant, app and API scope from the settings
+// (policy, the user's own, the installer's, the environment), falling
+// back to the last sign-in for any that are unset, and keeps the key where
+// it is.
 func (t *trayApp) signInOptions() (signInOptions, error) {
-	s, err := session.Load(t.g.sessionPath())
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return signInOptions{}, err
+	r, _ := settings.Load(t.g.dir)
+	tenant, clientID := r.Tenant, r.ClientID
+	var scopes []string
+	if r.APIScope != "" {
+		scopes = []string{r.APIScope}
 	}
-	if s == nil {
-		// Never signed in here: fall back to the environment.
-		s = &session.Session{TenantID: getenv("SHOOSSH_TENANT"), ClientID: getenv("SHOOSSH_CLIENT_ID"),
-			Scheme: envOr("SHOOSSH_SCHEME", "shr")}
-		if scope := getenv("SHOOSSH_API_SCOPE"); scope != "" {
-			s.APIScopes = []string{scope}
+	scheme := envOr("SHOOSSH_SCHEME", "shr")
+	if s, err := session.Load(t.g.sessionPath()); err == nil && s != nil {
+		if tenant == "" {
+			tenant = s.TenantID
 		}
-	}
-	if s.TenantID == "" || s.ClientID == "" || len(s.APIScopes) == 0 {
-		return signInOptions{}, errors.New("no saved sign-in settings")
-	}
-	// Settings typed or pasted into the environment can be wrong in ways
-	// that only show up inside a URL: check them before the browser opens.
-	if s.TenantID, err = checkGUID("SHOOSSH_TENANT", s.TenantID); err != nil {
-		return signInOptions{}, err
-	}
-	if s.ClientID, err = checkGUID("SHOOSSH_CLIENT_ID", s.ClientID); err != nil {
-		return signInOptions{}, err
-	}
-	for i, scope := range s.APIScopes {
-		if s.APIScopes[i], err = checkScope(scope); err != nil {
-			return signInOptions{}, err
+		if clientID == "" {
+			clientID = s.ClientID
 		}
+		// With no scope set, keep the ones asked for before, for the same app.
+		if len(scopes) == 0 && strings.EqualFold(s.TenantID, tenant) && strings.EqualFold(s.ClientID, clientID) {
+			scopes = s.APIScopes
+		}
+		if s.Scheme != "" {
+			scheme = s.Scheme
+		}
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return signInOptions{}, err
 	}
-	scheme, err := entra.ParseScheme(s.Scheme)
+	if tenant == "" || clientID == "" || len(scopes) == 0 {
+		return signInOptions{}, errNoSettings
+	}
+	sch, err := entra.ParseScheme(scheme)
 	if err != nil {
 		return signInOptions{}, err
 	}
@@ -339,8 +380,8 @@ func (t *trayApp) signInOptions() (signInOptions, error) {
 	return signInOptions{
 		// No forced account picker: the browser's existing Entra session can
 		// sign the user straight back in, as happens after every restart.
-		tenant: s.TenantID, clientID: s.ClientID, scheme: scheme, prompt: t.prompt(),
-		store: store, apiScopes: s.APIScopes, browser: true, out: t.logger.Writer(),
+		tenant: tenant, clientID: clientID, scheme: sch, prompt: t.prompt(),
+		store: store, apiScopes: scopes, browser: true, out: t.logger.Writer(),
 		redirectPort: envPort(),
 	}, nil
 }
@@ -350,6 +391,12 @@ func (t *trayApp) startSignIn() {
 	t.mu.Lock()
 	if t.signingIn {
 		t.mu.Unlock()
+		return
+	}
+	if errors.Is(err, errNoSettings) {
+		// Nothing to sign in with yet: ask for it first.
+		t.mu.Unlock()
+		t.settings.open()
 		return
 	}
 	if err != nil {
@@ -367,6 +414,14 @@ func (t *trayApp) startSignIn() {
 		ctx, cancel := context.WithTimeout(t.ctx, traySignInLimit)
 		defer cancel()
 		_, _, rt, err := signIn(ctx, t.g, opts)
+		if err == nil && agent.Ping(t.agentAddress()) != nil {
+			// The first sign-in made the key the agent needs: start it now
+			// rather than at the next retry, to hand it the refresh token.
+			t.mu.Lock()
+			t.lastStart = time.Time{}
+			t.mu.Unlock()
+			t.superviseAgent()
+		}
 		if err == nil {
 			// The agent, in this process or another, keeps the refresh
 			// token in memory; nothing writes it to disk.

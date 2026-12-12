@@ -209,11 +209,7 @@ The agent offers the current certificate to `ssh`, and signs each login itself, 
 
 Point `ssh` at the agent:
 
-- **Windows:** the agent listens on the named pipe `\\.\pipe\shoossh-agent`, which only your account (and SYSTEM) can open. It's separate from the Windows ssh-agent service's pipe, so the two can run side by side. Set `SSH_AUTH_SOCK` to the pipe for your account:
-  ```
-  setx SSH_AUTH_SOCK \\.\pipe\shoossh-agent
-  ```
-  On Windows, run the agent through the tray app (below) rather than on its own. The Windows side builds, but hasn't yet been run on Windows.
+- **Windows:** the agent listens on a named pipe for your account, `\\.\pipe\shoossh-agent-<your SID>`, which only your account (and SYSTEM) can open. Pipe names are shared across the machine, so naming it for you lets each user on a shared computer have their own. It's separate from the Windows ssh-agent service's pipe, so the two can run side by side. shoossh checks that the pipe it connects to is served by a process running as you, so another user can't pose as your agent by taking the name first. The tray sets `SSH_AUTH_SOCK` for your account to the pipe when it starts, if it's unset or still names the old shared pipe; windows opened after that use it. If you've pointed `SSH_AUTH_SOCK` somewhere else, the tray leaves it and says so in its log. On Windows, run the agent through the tray app (below) rather than on its own.
 - **Linux and macOS:** the agent prints its socket path, `~/.config/shoossh/agent.sock` by default. `export SSH_AUTH_SOCK=` that path.
 
 **The tray app.** `shoossh tray` puts a shoossh icon in the notification area and runs the agent itself, so it's the one thing to start when you log on. It takes the same flags as `shoossh agent`. The icon shows the state at a glance:
@@ -225,16 +221,33 @@ Point `ssh` at the agent:
 | Orange **!** | No usable certificate: sign-in required, or renewal failing after the certificate expired |
 | Grey swoosh | No agent is running |
 
-The first two lines show the state, each with a coloured dot: green when signed in and when the certificate is valid, blue while renewal is being retried, orange-red when you need to act, grey when signed out or stopped. The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. When the tray starts and its agent holds no refresh token, it does this once by itself. It also has **Sign out** (see `shoossh logout`), after which it stays signed out until you choose **Sign in…**, **Renew now**, **Open log** (`tray.log` in the `shoossh` settings folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoossh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. The tray takes the tenant and app from your last sign-in, so run `shoossh login` once while it is running, or set `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID` and `SHOOSSH_API_SCOPE`.
+The first two lines show the state, each with a coloured dot: green when signed in and when the certificate is valid, blue while renewal is being retried, orange-red when you need to act, grey when signed out or stopped. The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. When the tray starts and its agent holds no refresh token, it does this once by itself. It also has **Sign out** (see `shoossh logout`), after which it stays signed out until you choose **Sign in…**, **Renew now**, **Open log** (`tray.log` in the `shoossh` settings folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoossh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. **Settings…** opens a page in your browser for the tenant ID, client ID, API scope and the Unix accounts to log in as. On first run, with nothing set up, it opens by itself, and **Save and sign in** goes straight on to the Microsoft sign-in. The page is served only on `127.0.0.1`, at an address with a fresh secret in it, so another program or user on the computer can't change your settings through it. It also checks the request's host and origin, so a web page can't post to it. It closes after 15 minutes without use.
 
-On Windows, build the tray as a GUI program so no console window opens, and start it at logon:
+**Where settings come from.** Each value is taken from the first of these that sets it:
+
+1. **Your organisation's policy**, shown read-only on the Settings page. On Windows, string values `TenantId`, `ClientId`, `ApiScope` and `Principals` (accounts separated by spaces) under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\shoossh`, set by Group Policy or Intune. Elsewhere, `/etc/shoossh/client.json`, in the same form as the user's file.
+2. **Your own settings**, from the Settings page, in `settings.json` in the shoossh settings folder. An empty box means "use the value below", and the page shows what that is.
+3. **The installer's defaults** (Windows): the same values under `HKEY_CURRENT_USER\SOFTWARE\shoossh`.
+4. **Environment variables**: `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID`, `SHOOSSH_API_SCOPE` and `SHOOSSH_PRINCIPALS`.
+
+`shoossh login` uses the same settings when `--tenant` and `--client-id` aren't given, and `--principal` on the command line still overrides the accounts. A changed account list takes effect with the next certificate, which the tray gets straight away.
+
+**Installing on Windows.** `packaging/windows/build.sh` builds `dist/shoossh-<version>-x64.msi` with `wixl` from msitools (`apt install wixl` on Debian). The MSI installs for the current user only, so it needs no administrator rights. It:
+
+- puts `shoossh.exe` and `shoossh-tray.exe` in `%LOCALAPPDATA%\Programs\shoossh`;
+- starts the tray at logon (a `Run` entry under `HKEY_CURRENT_USER`) and straight after installing;
+- adds **shoossh** to the Start menu;
+- stops a running tray before an upgrade or removal, and starts the new one after an upgrade.
+
+The tray then sets `SSH_AUTH_SOCK` and opens Settings for anything not yet set up. To roll it out with the settings filled in, pass them as properties, which become the installer's defaults:
 
 ```
-go build -ldflags -H=windowsgui -o shoossh-tray.exe ./cmd/shoossh
-schtasks /Create /SC ONLOGON /TN "shoossh" /TR "\"C:\Program Files\shoossh\shoossh-tray.exe\" --principal root"
+msiexec /i shoossh-<version>-x64.msi /qn TENANT=<tenant-id> CLIENT_ID=<client-id> API_SCOPE=api://<app-id>/ssh.login PRINCIPALS="root"
 ```
 
-A binary named `shoossh-tray` runs the tray when it's started without a command, as above. The tray also runs on Linux desktops that support StatusNotifierItem, such as KDE, and GNOME with the AppIndicator extension. It isn't built for macOS.
+An upgrade without those properties keeps the ones from before. To lock values so users can't change them, set them by policy instead (see above). Removing shoossh keeps your settings folder (`%APPDATA%\shoossh`), and with it your key. The MSI isn't code-signed yet, so Windows SmartScreen warns before installing it.
+
+A binary named `shoossh-tray` runs the tray when it's started without a command, as the installer's does. Built by hand, make it a GUI program so no console window opens: `go build -ldflags -H=windowsgui -o shoossh-tray.exe ./cmd/shoossh`. The tray also runs on Linux desktops that support StatusNotifierItem, such as KDE, and GNOME with the AppIndicator extension. It isn't built for macOS.
 
 **Step 4: install the verifier on the SSH host.** The verifier is the same binary, run by `sshd` as `shoossh verify --connection %C %u %k %t`.
 

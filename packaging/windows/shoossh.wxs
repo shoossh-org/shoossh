@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  shoossh for Windows, installed per user: no administrator rights needed.
+
+  Installs shoossh.exe and shoossh-tray.exe under
+  %LOCALAPPDATA%\Programs\shoossh, starts the tray at logon and straight
+  after installing, and adds a Start menu entry. The tray sets
+  SSH_AUTH_SOCK and asks for anything not yet set up on its Settings page.
+
+  Optional properties become the user's defaults, under
+  HKEY_CURRENT_USER\SOFTWARE\shoossh, below anything the organisation's
+  policy sets and anything the user chooses in Settings:
+    msiexec /i shoossh.msi TENANT=<guid> CLIENT_ID=<guid>
+            API_SCOPE=api://<app-id>/ssh.login PRINCIPALS="root alice"
+
+  Built with wixl (msitools) by build.sh.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="shoossh" Language="1033" Version="$(var.Version)"
+           Manufacturer="shoossh" UpgradeCode="7cb79101-98ea-4bf1-8765-b45d46b8930a">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             Description="shoossh: SSH logins with Microsoft Entra ID" Comments="Version $(var.Version)"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of shoossh is already installed."/>
+    <Media Id="1" Cabinet="shoossh.cab" EmbedCab="yes"/>
+
+    <!-- An upgrade run without these properties keeps the defaults it finds,
+         rather than writing them empty. -->
+    <Property Id="OLD_TENANT"><RegistrySearch Id="OldTenantId" Root="HKCU" Key="SOFTWARE\shoossh" Name="TenantId" Type="raw"/></Property>
+    <CustomAction Id="KeepTenantId" Property="TENANT" Value="[OLD_TENANT]"/>
+    <Property Id="OLD_CLIENT_ID"><RegistrySearch Id="OldClientId" Root="HKCU" Key="SOFTWARE\shoossh" Name="ClientId" Type="raw"/></Property>
+    <CustomAction Id="KeepClientId" Property="CLIENT_ID" Value="[OLD_CLIENT_ID]"/>
+    <Property Id="OLD_API_SCOPE"><RegistrySearch Id="OldApiScope" Root="HKCU" Key="SOFTWARE\shoossh" Name="ApiScope" Type="raw"/></Property>
+    <CustomAction Id="KeepApiScope" Property="API_SCOPE" Value="[OLD_API_SCOPE]"/>
+    <Property Id="OLD_PRINCIPALS"><RegistrySearch Id="OldPrincipals" Root="HKCU" Key="SOFTWARE\shoossh" Name="Principals" Type="raw"/></Property>
+    <CustomAction Id="KeepPrincipals" Property="PRINCIPALS" Value="[OLD_PRINCIPALS]"/>
+
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="shoossh">
+            <Component Id="Programs" Guid="281f4e15-5883-4b39-870a-f442956e367a" Win64="yes">
+              <File Id="ShoosshExe" Name="shoossh.exe" Source="$(var.Bin)/shoossh.exe"/>
+              <File Id="ShoosshTrayExe" Name="shoossh-tray.exe" Source="$(var.Bin)/shoossh-tray.exe"/>
+              <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh\Installed" Name="Programs" Type="string"
+                             Value="[INSTALLDIR]" KeyPath="yes"/>
+              <RemoveFolder Id="RemoveInstallDir" On="uninstall"/>
+            </Component>
+            <Component Id="StartAtLogon" Guid="3bcfdacf-c229-4478-a847-8f31cd5c8ac2" Win64="yes">
+              <RegistryValue Root="HKCU" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run" Name="shoossh"
+                             Type="string" Value="&quot;[INSTALLDIR]shoossh-tray.exe&quot;" KeyPath="yes"/>
+            </Component>
+            <Component Id="Defaults" Guid="281eeffc-ee58-4dca-8259-2171a370487a" Win64="yes">
+              <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh" Name="TenantId" Type="string" Value="[TENANT]"/>
+              <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh" Name="ClientId" Type="string" Value="[CLIENT_ID]"/>
+              <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh" Name="ApiScope" Type="string" Value="[API_SCOPE]"/>
+              <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh" Name="Principals" Type="string" Value="[PRINCIPALS]"/>
+              <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh\Installed" Name="Defaults" Type="integer" Value="1" KeyPath="yes"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenu" Guid="322bbe15-7ff1-4cee-9e12-46d89f78dd54" Win64="yes">
+          <Shortcut Id="TrayShortcut" Name="shoossh" Description="SSH logins with Microsoft Entra ID"
+                    Target="[INSTALLDIR]shoossh-tray.exe" WorkingDirectory="INSTALLDIR"/>
+          <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh\Installed" Name="StartMenu" Type="integer" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Level="1" Title="shoossh">
+      <ComponentRef Id="Programs"/>
+      <ComponentRef Id="StartAtLogon"/>
+      <ComponentRef Id="Defaults"/>
+      <ComponentRef Id="StartMenu"/>
+    </Feature>
+
+    <!-- Stop a running tray first, so its program files can be replaced or
+         removed, and start the new one afterwards. -->
+    <CustomAction Id="SetTaskkill" Property="TASKKILL" Value="[SystemFolder]taskkill.exe"/>
+    <CustomAction Id="StopTray" Property="TASKKILL" Execute="immediate" Return="ignore"
+                  ExeCommand="/F /IM shoossh-tray.exe"/>
+    <CustomAction Id="StartTray" FileKey="ShoosshTrayExe" ExeCommand="" Return="asyncNoWait"/>
+    <InstallExecuteSequence>
+      <Custom Action="KeepTenantId" After="AppSearch">NOT TENANT AND OLD_TENANT</Custom>
+      <Custom Action="KeepClientId" After="AppSearch">NOT CLIENT_ID AND OLD_CLIENT_ID</Custom>
+      <Custom Action="KeepApiScope" After="AppSearch">NOT API_SCOPE AND OLD_API_SCOPE</Custom>
+      <Custom Action="KeepPrincipals" After="AppSearch">NOT PRINCIPALS AND OLD_PRINCIPALS</Custom>
+      <!-- After FindRelatedProducts (25), which sets WIX_UPGRADE_DETECTED,
+           and before InstallValidate (1400) checks for files in use. -->
+      <Custom Action="SetTaskkill" Sequence="1390">Installed OR WIX_UPGRADE_DETECTED</Custom>
+      <Custom Action="StopTray" Sequence="1395">Installed OR WIX_UPGRADE_DETECTED</Custom>
+      <Custom Action="StartTray" After="InstallFinalize">NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

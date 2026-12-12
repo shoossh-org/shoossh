@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/shoossh-org/shoossh/internal/settings"
 	"io/fs"
 	"os"
 	"os/user"
@@ -48,7 +49,7 @@ Run it again for a new certificate when the token expires.`,
 			if _, ok := key.(*ecdsa.PrivateKey); !ok {
 				return errors.New("the key is in the TPM and can't be written to a file; run 'shoossh agent' instead, which signs SSH logins with it")
 			}
-			principals, err = defaultPrincipals(principals)
+			principals, err = defaultPrincipals(g, principals)
 			if err != nil {
 				return err
 			}
@@ -159,11 +160,15 @@ func expandHome(p string) string {
 	return p
 }
 
-// defaultPrincipals returns principals, or the current user's name if none
+// defaultPrincipals returns principals, else the accounts in the settings,
+// else the current user's name if none
 // are given. On Windows the name is the part after DOMAIN\.
-func defaultPrincipals(principals []string) ([]string, error) {
+func defaultPrincipals(g *globalFlags, principals []string) ([]string, error) {
 	if len(principals) > 0 {
 		return principals, nil
+	}
+	if r, _ := settings.Load(g.dir); len(r.Principals) > 0 {
+		return r.Principals, nil
 	}
 	u, err := user.Current()
 	if err != nil {
