@@ -65,39 +65,57 @@ sequenceDiagram
 
 ## How it works
 
+The identity provider is Microsoft Entra ID. The agent is registered in Entra as a public client, so it holds no client secret. The SSH hosts accept tokens for a separate API app registration that exposes an `ssh.login` scope.
+
 ### 1. Create the key
 
 The agent uses Windows CNG and the Microsoft Platform Crypto Provider to create a non-exportable, TPM-backed key. Windows performs signing for the agent, and the TPM protects the private key.
 ([CNG key storage providers](https://learn.microsoft.com/en-us/windows/win32/seccertenroll/cng-key-storage-providers))
 
+The current `shoosh` tool uses a software key in its place, behind the same `crypto.Signer` interface.
+
 ### 2. Sign in once
 
-The agent opens the browser for an OIDC sign-in.
+The agent opens the browser for an Entra sign-in: the OIDC authorization code flow with PKCE and a `http://localhost` redirect. It asks for `openid profile email offline_access`.
 
-- The **ID token** is signed evidence of who authenticated. The agent uses it to complete sign-in and to show account details in its interface.
-- When the agent exchanges the authorization code, it signs a DPoP proof with the TPM key. With the identity provider (e.g. Auth0) configured for DPoP and refresh tokens, the provider issues:
-  - a **key-bound access token** for the SSH verifier
-  - a **key-bound refresh token** for the agent
+When the agent exchanges the authorization code at Entra's token endpoint, it proves possession of the key. Entra returns:
 
-([ID tokens](https://learn.microsoft.com/en-us/entra/identity-platform/id-tokens))
+- an **ID token**, signed evidence of who authenticated. The agent uses it to show account details in its interface.
+- a **refresh token**, which the agent keeps for step 3.
 
-### 3. Renew in the background
+Entra also returns an access token for Microsoft Graph, which the agent doesn't use.
 
-The agent stores the refresh token locally and proves possession of the same TPM key on every refresh. When the provider issues a new access token, the agent updates the SSH certificate it offers.
+([Microsoft identity platform and the authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow), [ID tokens](https://learn.microsoft.com/en-us/entra/identity-platform/id-tokens))
 
-A copied refresh token can't be used on another computer, because it is bound to a key that only this machine's TPM holds.
+### 3. Get and renew the API access token
 
-The agent's tray app shows credential status and prompts you to sign in again when silent renewal stops working.
-([Auth0: DPoP](https://auth0.com/docs/secure/sender-constraining/demonstrating-proof-of-possession-dpop))
+The agent sends the refresh token back to the token endpoint with the API's scope, for example `api://shoosh-ssh/ssh.login`. An Entra refresh token can get access tokens for any API the app registration has permission to call, so this is how a public client exchanges its sign-in for an API token. (RFC 8693 token exchange and on-behalf-of need a confidential client.)
+
+Each request proves possession of the same key, using one of Entra's two proof-of-possession schemes:
+
+| Scheme | How the request proves possession | Token Entra returns |
+|--------|-----------------------------------|---------------------|
+| **DPoP** ([RFC 9449](https://datatracker.ietf.org/doc/html/rfc9449)), the default | A `DPoP` header: a proof JWT signed by the key, carrying the server's nonce when Entra asks for one | `token_type` `DPoP`, with `cnf.jkt` set to the key's thumbprint |
+| **SHR** (signed HTTP request), Entra's older scheme used by MSAL | `token_type=pop` and `req_cnf` naming the key's thumbprint | `token_type` `pop`, with `cnf` naming the key |
+
+The agent checks every access token it gets. If the token type or `cnf` claim doesn't match the key, the agent rejects the token rather than use a bearer token in its place.
+
+Access tokens are short-lived. Before each one expires, the agent refreshes again and updates the SSH certificate it offers. When Entra rotates the refresh token, the agent keeps the new one. The tray app shows credential status, and prompts you to sign in again when silent renewal stops working.
+
+> **Not yet confirmed against a real tenant:** whether Entra honours DPoP for this kind of public client, and whether it binds the refresh token as well as the access token. If it binds the refresh token, a copied refresh token is useless on another computer. If not, the refresh token must also be protected at rest, for example with DPAPI.
+
+([MSAL: proof-of-possession tokens](https://learn.microsoft.com/en-us/entra/msal/dotnet/advanced/proof-of-possession-tokens))
 
 ### 4. Connect with stock OpenSSH
 
 The agent gives the SSH client a certificate that contains the current PoP access token. On the host, the verifier runs through `AuthorizedKeysCommand` and:
 
-1. checks the token's signature, issuer, audience and expiry
-2. checks for the `ssh.login` permission
-3. checks that the token's key thumbprint matches the certificate's public key
-4. applies the Unix-account policy to map the user to a local account
+1. checks the token's signature against Entra's published keys, and its issuer (`https://login.microsoftonline.com/<tenant-id>/v2.0`), tenant (`tid`), audience (the API's application ID) and expiry
+2. checks that the `scp` claim includes `ssh.login`
+3. checks that the key thumbprint in the token's `cnf` claim matches the certificate's public key
+4. applies the Unix-account policy to map the user to a local account, using a stable claim such as the object ID (`oid`) or the user principal name
+
+For the issuer and audience to look like this, the API app registration must issue v2 access tokens: set `api.requestedAccessTokenVersion` to `2` in its manifest (`accessTokenAcceptedVersion` in the older manifest format).
 
 OpenSSH then checks the normal login signature, which proves possession of that same key for this specific connection.
 ([opkssh](https://github.com/openpubkey/opkssh) is prior art for this approach.)
@@ -136,8 +154,8 @@ You can do both in one go with `shoosh login ... --api-scope api://shoosh-ssh/ss
 | Token         | Bound to TPM key | Goes to        | Purpose                                         |
 |---------------|------------------|----------------|-------------------------------------------------|
 | ID token      | –                | Agent          | Sign-in and account details in the agent UI     |
-| Access token  | Yes (DPoP)       | SSH host       | Short-lived authorization, carried in SSH cert  |
-| Refresh token | Yes (DPoP)       | Stays on agent | Silent renewal of access tokens                 |
+| Access token  | Yes (DPoP or SHR)| SSH host       | Short-lived authorization, carried in SSH cert  |
+| Refresh token | Not yet confirmed| Stays on agent | Silent renewal of access tokens                 |
 
 ## Why one key for both DPoP and SSH
 
