@@ -210,6 +210,7 @@ The agent offers the current certificate to `ssh`, and signs each login itself, 
 Point `ssh` at the agent:
 
 - **Windows:** the agent listens on a named pipe for your account, `\\.\pipe\shoossh-agent-<your SID>`, which only your account (and SYSTEM) can open. Pipe names are shared across the machine, so naming it for you lets each user on a shared computer have their own. It's separate from the Windows ssh-agent service's pipe, so the two can run side by side. shoossh checks that the pipe it connects to is served by a process running as you, so another user can't pose as your agent by taking the name first. The tray sets `SSH_AUTH_SOCK` for your account to the pipe when it starts, if it's unset or still names the old shared pipe; windows opened after that use it. If you've pointed `SSH_AUTH_SOCK` somewhere else, the tray leaves it and says so in its log. On Windows, run the agent through the tray app (below) rather than on its own.
+- **PuTTY, WinSCP and other PuTTY-based programs (Windows):** these don't use `SSH_AUTH_SOCK`; they ask Pageant. The shoossh agent answers them as Pageant too, so they log in with the shoossh certificate with no setup. PuTTY needs version 0.78 or later to use certificates. Like Pageant, it answers only requests from your own account. If a real Pageant is already running, shoossh leaves it alone and says so in its log, and PuTTY uses that Pageant instead. `--pageant=false` turns this off.
 - **Linux and macOS:** the agent prints its socket path, `~/.config/shoossh/agent.sock` by default. `export SSH_AUTH_SOCK=` that path.
 
 **The tray app.** `shoossh tray` puts a shoossh icon in the notification area and runs the agent itself, so it's the one thing to start when you log on. It takes the same flags as `shoossh agent`. The icon shows the state at a glance:
@@ -230,7 +231,7 @@ The first two lines show the state, each with a coloured dot: green when signed 
 3. **The installer's defaults** (Windows): the same values under `HKEY_CURRENT_USER\SOFTWARE\shoossh`.
 4. **Environment variables**: `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID`, `SHOOSSH_API_SCOPE` and `SHOOSSH_PRINCIPALS`.
 
-`shoossh login` uses the same settings when `--tenant` and `--client-id` aren't given, and `--principal` on the command line still overrides the accounts. A changed account list takes effect with the next certificate, which the tray gets straight away.
+`shoossh login` uses the same settings when `--tenant` and `--client-id` aren't given, and `--principal` on the command line still overrides the accounts. A changed account list takes effect with the next certificate, which the tray gets straight away. On Windows the tray needs at least one account before it signs in, since your Windows user name is rarely an account on the SSH hosts; elsewhere it falls back to your user name. If a certificate doesn't list the account being logged in to, the verifier logs a `DENY` naming the accounts it does list.
 
 **Installing on Windows.** `packaging/windows/build.sh` builds `dist/shoossh-<version>-x64.msi` with `wixl` from msitools (`apt install wixl` on Debian). The MSI installs for the current user only, so it needs no administrator rights. It:
 

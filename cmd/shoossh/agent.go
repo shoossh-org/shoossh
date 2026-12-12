@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -56,6 +57,7 @@ type agentOptions struct {
 	principals []string
 	address    string
 	margin     time.Duration
+	pageant    bool
 }
 
 func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
@@ -63,6 +65,7 @@ func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
 	f.StringSliceVar(&o.principals, "principal", nil, "Unix account name(s) the certificate may log in as (default: the current user)")
 	f.StringVar(&o.address, "socket", "", `agent address: a named pipe on Windows (default \\.\pipe\shoossh-agent-<your SID>), a Unix socket elsewhere`)
 	f.DurationVar(&o.margin, "renew-before", 15*time.Minute, "how long before the certificate expires to renew it")
+	f.BoolVar(&o.pageant, "pageant", true, "on Windows, also answer PuTTY and other Pageant clients, unless a real Pageant is running")
 }
 
 // runAgent serves the agent and renews its certificate until ctx is
@@ -105,6 +108,18 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	}
 	defer l.Close()
 	go serve(ctx, l, a, logger)
+	if o.pageant && runtime.GOOS == "windows" {
+		go func() {
+			err := agent.ServePageant(ctx, a)
+			switch {
+			case errors.Is(err, agent.ErrPageantRunning):
+				logger.Printf("%v", err)
+			case err != nil:
+				logger.Printf("Pageant: %v", err)
+			}
+		}()
+		logger.Printf("also answering PuTTY as Pageant, unless a real Pageant is running")
+	}
 
 	logger.Printf("listening on %s; certificates for %s", address, strings.Join(principals(), ", "))
 

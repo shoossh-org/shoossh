@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -168,5 +169,32 @@ func TestSettingsPageInherited(t *testing.T) {
 	_, body := get(t, u)
 	if !strings.Contains(body, `placeholder="`+pageClient+`"`) || !strings.Contains(body, "from an environment variable") {
 		t.Errorf("inherited value not shown")
+	}
+}
+
+// Where accounts are required, Save and sign in asks for them first.
+func TestSettingsPageRequiresAccounts(t *testing.T) {
+	old := requireAccounts
+	requireAccounts = true
+	t.Cleanup(func() { requireAccounts = old })
+	p, u, _ := newPage(t, "")
+	pu, _ := url.Parse(u)
+	_, body := get(t, u)
+	if !strings.Contains(body, "Required: your Windows user name") {
+		t.Error("accounts not marked required")
+	}
+	form := url.Values{"tenant": {pageTenant}, "client_id": {pageClient}, "api_scope": {"api://" + pageClient + "/ssh.login"}, "action": {"save-sign-in"}}
+	_, body = post(t, u, form, "http://"+pu.Host)
+	if !strings.Contains(body, "Enter at least one account") || strings.Contains(body, "Signing in") {
+		t.Errorf("signed in without accounts:\n%s", body)
+	}
+	if _, err := p.t.signInOptions(); !errors.Is(err, errNoSettings) {
+		t.Errorf("signInOptions without accounts: %v", err)
+	}
+	form.Set("principals", "claude root")
+	form.Set("action", "save")
+	post(t, u, form, "http://"+pu.Host)
+	if p.t.accountsMissing() {
+		t.Error("still missing after saving accounts")
 	}
 }

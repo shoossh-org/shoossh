@@ -166,7 +166,9 @@ func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path 
 		user, errs = p.save(r)
 		if len(errs) == 0 {
 			view.Saved = "Saved."
-			if r.PostForm.Get("action") == "save-sign-in" {
+			if r.PostForm.Get("action") == "save-sign-in" && p.t.accountsMissing() {
+				errs[settings.Principals] = "Enter at least one account to log in as, then sign in."
+			} else if r.PostForm.Get("action") == "save-sign-in" {
 				view.Saved = "Saved. Signing in: the Microsoft sign-in page opens next."
 				view.Done = true
 				go func() {
@@ -205,7 +207,7 @@ func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path 
 		field(settings.APIScope, "API scope", user.APIScope,
 			"Such as api://<app-id>/ssh.login."),
 		field(settings.Principals, "Accounts to log in as", strings.Join(user.Principals, " "),
-			"Unix account names on your SSH hosts, separated by spaces, such as root. Takes effect with the next certificate."),
+			accountsHint(p.t.accountsMissing())),
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	if err := settingsTemplate.Execute(w, view); err != nil {
@@ -265,7 +267,7 @@ func (p *settingsPage) save(r *http.Request) (settings.Settings, map[string]stri
 	}
 	p.t.logger.Printf("settings saved")
 	p.t.settingsChanged()
-	return s, nil
+	return s, map[string]string{}
 }
 
 func resolvedValue(r settings.Resolved, name string) string {
@@ -299,4 +301,12 @@ func sameOrigin(r *http.Request, host string) bool {
 	}
 	o := r.Header.Get("Origin")
 	return o == "http://"+host || (o == "" && r.Header.Get("Sec-Fetch-Site") == "same-origin")
+}
+
+func accountsHint(missing bool) string {
+	h := "Unix account names on your SSH hosts, separated by spaces, such as root. Takes effect with the next certificate."
+	if missing {
+		h = "Required: your Windows user name usually isn't an account on your SSH hosts. " + h
+	}
+	return h
 }

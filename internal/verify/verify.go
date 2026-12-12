@@ -150,6 +150,12 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 	if name != "" {
 		identity += " (" + name + ")"
 	}
+	// sshd checks this too, but only says "not a listed principal" in its
+	// own log: say which accounts the certificate is for, and how to fix it.
+	if !slices.Contains(cert.ValidPrincipals, user) {
+		return nil, fmt.Errorf("%s's certificate is for %s, not %s; add %s to the accounts to log in as, in shoossh's Settings",
+			identity, listOrNone(cert.ValidPrincipals), user, user)
+	}
 	if req := v.Config.RequireRoles; len(req) > 0 && !slices.ContainsFunc(req, func(r string) bool {
 		return slices.Contains(claims.Roles, r)
 	}) {
@@ -385,4 +391,11 @@ func environment(id Identity, upn, where string, upnChanged bool) string {
 		add("SHOOSSH_UPN_CHANGED", "1")
 	}
 	return b.String()
+}
+
+func listOrNone(names []string) string {
+	if len(names) == 0 {
+		return "no accounts"
+	}
+	return strings.Join(names, ", ")
 }

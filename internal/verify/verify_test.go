@@ -535,3 +535,18 @@ func TestSessionEnvironment(t *testing.T) {
 		t.Errorf("unsafe values passed: %s", got)
 	}
 }
+
+// A certificate that doesn't list the account is refused here, with the
+// accounts it does list, rather than only by sshd.
+func TestCertificateMustListAccount(t *testing.T) {
+	f := newFixture(t, "")
+	k, typ := f.offer(f.sign(f.v1Claims(), f.entraKey), "DavidCureton")
+	_, err := f.v.Check(context.Background(), "root", typ, k)
+	if err == nil || !strings.Contains(err.Error(), "certificate is for DavidCureton, not root") || !strings.Contains(err.Error(), "Settings") {
+		t.Errorf("err = %v", err)
+	}
+	k, typ = f.offer(f.sign(f.v1Claims(), f.entraKey), "claude", "root")
+	if _, err := f.v.Check(context.Background(), "root", typ, k); err != nil {
+		t.Errorf("listed: %v", err)
+	}
+}
