@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shoosh · signed in</title>
+<style>
+  :root {
+    --bg: #f6f7fb;
+    --card: #ffffff;
+    --ink: #1b1f2a;
+    --muted: #5d6475;
+    --swoosh-a: #5b8cff;
+    --swoosh-b: #9f6bff;
+    --tick: #1fae6b;
+    --shadow: 0 10px 40px rgba(27, 31, 42, 0.10);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11131a;
+      --card: #1a1d27;
+      --ink: #eef0f6;
+      --muted: #9aa1b4;
+      --swoosh-a: #6f9bff;
+      --swoosh-b: #b48bff;
+      --tick: #3fd18d;
+      --shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid;
+    place-items: center;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  .card {
+    position: relative;
+    width: min(420px, calc(100vw - 32px));
+    padding: 36px 32px 32px;
+    background: var(--card);
+    border-radius: 20px;
+    box-shadow: var(--shadow);
+    text-align: center;
+    animation: rise 600ms cubic-bezier(.2, .8, .2, 1) both;
+  }
+  .mark { width: 200px; height: 120px; margin: 0 auto 8px; display: block; overflow: visible; }
+
+  /* The swoosh: a long arc that sweeps in from the left, then fades to a trail. */
+  .swoosh {
+    fill: none;
+    stroke: url(#swooshGradient);
+    stroke-width: 9;
+    stroke-linecap: round;
+    stroke-dasharray: 260;
+    stroke-dashoffset: 260;
+    animation: sweep 900ms cubic-bezier(.65, 0, .35, 1) 150ms forwards;
+  }
+  .swoosh.trail {
+    stroke-width: 3;
+    opacity: .35;
+    animation-delay: 230ms;
+  }
+  /* The tick that the swoosh lands on. */
+  .tick {
+    fill: none;
+    stroke: var(--tick);
+    stroke-width: 9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 80;
+    stroke-dashoffset: 80;
+    animation: draw 380ms ease-out 900ms forwards;
+  }
+  .puff { fill: var(--swoosh-b); opacity: 0; transform-origin: center; transform-box: fill-box; }
+  .puff.p1 { animation: puff 700ms ease-out 980ms forwards; }
+  .puff.p2 { animation: puff 700ms ease-out 1040ms forwards; fill: var(--swoosh-a); }
+  .puff.p3 { animation: puff 700ms ease-out 1100ms forwards; }
+
+  h1 {
+    margin: 4px 0 6px;
+    font-size: 1.6rem;
+    letter-spacing: -0.01em;
+    animation: fade 500ms ease-out 1000ms both;
+  }
+  p {
+    margin: 0;
+    color: var(--muted);
+    animation: fade 500ms ease-out 1150ms both;
+  }
+  .brand {
+    margin-top: 22px;
+    font-size: .8rem;
+    letter-spacing: .14em;
+    text-transform: lowercase;
+    color: var(--muted);
+    opacity: .7;
+    animation: fade 500ms ease-out 1300ms both;
+  }
+  .brand b {
+    background: linear-gradient(90deg, var(--swoosh-a), var(--swoosh-b));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  @keyframes sweep { to { stroke-dashoffset: 0; } }
+  @keyframes draw  { to { stroke-dashoffset: 0; } }
+  @keyframes rise  { from { opacity: 0; transform: translateY(14px) scale(.98); } }
+  @keyframes fade  { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes puff {
+    0%   { opacity: 0;   transform: translate(0, 0) scale(.4); }
+    30%  { opacity: .8; }
+    100% { opacity: 0;   transform: translate(var(--dx), var(--dy)) scale(1.2); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; }
+    .swoosh, .tick { stroke-dashoffset: 0; }
+    .puff { display: none; }
+  }
+</style>
+</head>
+<body>
+  <main class="card" role="main">
+    <svg class="mark" viewBox="0 0 200 120" aria-hidden="true">
+      <defs>
+        <linearGradient id="swooshGradient" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="var(--swoosh-a)" stop-opacity="0"/>
+          <stop offset=".35" stop-color="var(--swoosh-a)"/>
+          <stop offset="1" stop-color="var(--swoosh-b)"/>
+        </linearGradient>
+      </defs>
+      <path class="swoosh trail" d="M8 92 C 50 118, 100 112, 120 80"/>
+      <path class="swoosh" d="M8 84 C 52 112, 102 104, 118 70"/>
+      <path class="tick" d="M126 62 L 144 80 L 186 30"/>
+      <circle class="puff p1" cx="186" cy="30" r="4" style="--dx: 14px; --dy: -12px"/>
+      <circle class="puff p2" cx="186" cy="30" r="3" style="--dx: 18px; --dy: 4px"/>
+      <circle class="puff p3" cx="186" cy="30" r="2.5" style="--dx: 4px; --dy: -18px"/>
+    </svg>
+    <h1>You're signed in</h1>
+    <p>You can close this window and head back to the terminal.</p>
+    <div class="brand"><b>shoosh</b> · key-bound sign-in</div>
+  </main>
+</body>
+</html>

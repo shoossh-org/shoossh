@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,7 +26,11 @@ import (
 	"golang.org/x/oauth2"
 )
 
-const defaultCallbackHTML = "<!doctype html><title>shoosh</title><p>Signed in. You can close this window and return to shoosh.</p>"
+// defaultCallbackHTML is the page the browser shows after sign-in. It is
+// self-contained: no scripts and nothing loaded from the network.
+//
+//go:embed callback.html
+var defaultCallbackHTML string
 
 // LoginResult is the outcome of a browser sign-in.
 type LoginResult struct {
