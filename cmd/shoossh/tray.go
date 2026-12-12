@@ -66,7 +66,7 @@ A binary called shoossh-tray runs the tray when started without a command.`,
 			t := &trayApp{g: g, opts: opts, logger: logger, ctx: ctx, cancel: cancel,
 				changed: make(chan struct{}, 1)}
 			t.settings = &settingsPage{t: t}
-			logger.Printf("tray starting")
+			logger.Printf("tray starting: shoossh %s", currentBuild())
 			pointSSHAtAgent(logger, t.agentAddress())
 			systray.Run(t.onReady, t.onExit)
 			t.wg.Wait()

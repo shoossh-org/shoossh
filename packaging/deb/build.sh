@@ -56,7 +56,7 @@ for arch in "$@"; do
 	install -d -m 755 "$root/DEBIAN" "$root/usr/bin" "$root/usr/libexec/shoossh"
 	echo "Building shoossh $VERSION for $arch..." >&2
 	CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
-		-ldflags "-s -w -buildid=" -o "$root/usr/bin/shoossh" ./cmd/shoossh
+		-ldflags "-s -w -buildid= -X main.version=$VERSION" -o "$root/usr/bin/shoossh" ./cmd/shoossh
 	# The helper the verifier runs as root through sudo: a separate, small
 	# program, so that as little code as possible runs as root.
 	CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \

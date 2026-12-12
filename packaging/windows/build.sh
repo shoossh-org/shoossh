@@ -11,7 +11,7 @@ WIXL=${WIXL:-wixl}
 out=dist/windows
 mkdir -p "$out"
 echo "Building shoossh $VERSION for Windows x64..." >&2
-ldflags="-s -w"
+ldflags="-s -w -X main.version=$VERSION"
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$out/shoossh.exe" ./cmd/shoossh
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags -H=windowsgui" -o "$out/shoossh-tray.exe" ./cmd/shoossh
 "$WIXL" -a x64 -D Version="$VERSION" -D Bin="$out" -o "dist/shoossh-$VERSION-x64.msi" packaging/windows/shoossh.wxs

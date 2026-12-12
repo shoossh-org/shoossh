@@ -61,7 +61,9 @@ func newRootCmd() *cobra.Command {
 		Short:         "Sign in to Microsoft Entra ID and get proof-of-possession tokens for an API",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Version:       currentBuild().String(),
 	}
+	root.SetVersionTemplate("shoossh {{.Version}}\n")
 	root.PersistentFlags().StringVar(&g.dir, "dir", defaultDir(), "directory for the key and session files")
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		if !cmd.Flags().Changed("dir") && getenv("SHOOSSH_DIR") == "" {
