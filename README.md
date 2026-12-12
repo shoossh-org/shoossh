@@ -248,7 +248,7 @@ sudo apt install ./dist/shoossh_<version>_amd64.deb ./dist/shoossh-verifier_<ver
 - creates the `shoossh` system user, the `shoossh-users` group, `/var/cache/shoossh` and `/var/log/shoossh.log` (rotated weekly);
 - installs `/etc/sudoers.d/shoossh`, which lets the verifier run the small `read-identities` helper as root, for users' `authorized_identities` files (see below);
 - writes `/etc/shoossh/verifier.conf`, checked with `shoossh verify --check-config` first. If the check fails, for example because of an `allow` line in an old format, it leaves the file as it was and says which line to fix. If you edit the file by hand, your changes are kept: a later upgrade asks before replacing them, and reconfiguring starts from what's in the file;
-- adds `/etc/ssh/sshd_config.d/shoossh.conf` and reloads `sshd`, if you agree. It doesn't add it if `sshd` already has another `AuthorizedKeysCommand`, because `sshd` uses only the first one and this would silently replace it. It removes it again if `sshd -t` rejects the result. Removing the package takes it out.
+- adds `/etc/ssh/sshd_config.d/shoossh.conf` (the `AuthorizedKeysCommand`, and `PermitUserEnvironment` for the `SHOOSSH_*` variables) and reloads `sshd`, if you agree. It doesn't add it if `sshd` already has another `AuthorizedKeysCommand`, because `sshd` uses only the first one and this would silently replace it. It removes it again if `sshd -t` rejects the result. Removing the package takes it out.
 
 Run `sudo dpkg-reconfigure shoossh-verifier` to change the answers; `allow` lines already in `verifier.conf` are kept. To set up many hosts without questions, preseed the answers before installing:
 
@@ -330,9 +330,23 @@ Then add to `/etc/ssh/sshd_config` and reload `sshd`:
 ```
 AuthorizedKeysCommand /usr/local/bin/shoossh verify %u %k %t
 AuthorizedKeysCommandUser shoossh
+PermitUserEnvironment SHOOSSH_TID,SHOOSSH_OID,SHOOSSH_UPN,SHOOSSH_GRANT,SHOOSSH_UPN_CHANGED
 ```
 
+The last line is optional: it lets the session know who logged in (see below).
+
 For each login, the verifier checks the token's Entra signature, issuer, tenant, audience, expiry and `ssh.login` scope. It also checks that the token is bound to the certificate's key, and that the user has been granted a login as the requested account. If all of that passes, it answers `sshd` with `cert-authority,principals="<user>" <certificate key>`. `sshd` then checks the certificate and the login signature itself. Keys that aren't shoossh certificates get no answer, so `authorized_keys` keeps working alongside it. Each decision is logged as `ALLOW`, naming the grant that matched (the `allow` line, or the file and line), or `DENY` with the reason. Logging in as root needs nothing special: it's a grant like any other, and `sshd`'s default `PermitRootLogin prohibit-password` already permits certificate logins.
+
+**Who logged in, in the session.** The verifier's answer also asks `sshd` to set these in the session's environment:
+
+| Variable | Value |
+|---|---|
+| `SHOOSSH_TID`, `SHOOSSH_OID` | the person's tenant ID and object ID |
+| `SHOOSSH_UPN` | the UPN in their token, which is current even if a grant isn't |
+| `SHOOSSH_GRANT` | the grant that let them in, as file and line, such as `/home/alice/.shoossh/authorized_identities:3` |
+| `SHOOSSH_UPN_CHANGED` | `1` if the UPN didn't match that grant and `upn_change_role` let them in |
+
+That helps on shared accounts, where several people log in as `root` or `deploy`, and after a rename: a user let in by `upn_change_role` sees their new UPN and which line to update. `sshd` sets them only if `PermitUserEnvironment` lists them, as the package's drop-in does; that names only these variables, not `PATH` or `LD_PRELOAD`. They're labels, not proof: a user can change them once logged in. The log, which they can't change, is the record. A value that can't be passed safely, such as a UPN with a quote in it, is left out.
 
 **Grants are explicit.** Each grant names one Entra user by tenant ID and object ID, the only identifiers that are unique and never reassigned, and the Unix account they may log in as. Names can't grant a login: a UPN or email address can be renamed or given to someone else later, and a B2B guest's token carries your tenant's `tid`. App roles can't grant a login either, but they can restrict one (see below). The `tenant` line still limits which tenant's tokens a host accepts at all, and an `allow` line must name that tenant. `shoossh status` shows your identity, as a line ready to paste:
 

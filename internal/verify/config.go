@@ -91,6 +91,8 @@ type Config struct {
 	// UPNChangeRoles: a token holding one of these app roles may log in
 	// with a UPN that doesn't match its grant's.
 	UPNChangeRoles []string
+	// Path is the file the configuration was loaded from, if any.
+	Path string
 	// LoginGroups: if set, the account must be in one of these groups.
 	LoginGroups []string
 	// PrivilegedRoles: if set, privileged accounts need one of these roles.
@@ -112,6 +114,7 @@ type Rule struct {
 	Principal string
 	Identity  Identity
 	UPN       string
+	Line      int // in the configuration file
 }
 
 // DefaultIdentitiesHelper is where the packages install the helper.
@@ -130,6 +133,7 @@ func LoadConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	c.Path = path
 	return c, nil
 }
 
@@ -176,7 +180,7 @@ func ParseConfig(r io.Reader) (*Config, error) {
 			if !authid.ValidUPN(f[3]) {
 				return nil, fmt.Errorf("line %d: %q is not a UPN, such as alice@example.com", n, f[3])
 			}
-			c.Allow = append(c.Allow, Rule{Principal: f[1], Identity: id, UPN: f[3]})
+			c.Allow = append(c.Allow, Rule{Principal: f[1], Identity: id, UPN: f[3], Line: n})
 		case "authorized_identities":
 			switch f[1] {
 			case "yes":

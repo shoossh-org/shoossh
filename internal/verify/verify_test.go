@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -125,9 +126,10 @@ func TestAllowsV1TokenAsRoot(t *testing.T) {
 		t.Fatalf("Check: %v", err)
 	}
 	// The line sshd gets: trust the certificate's own key, for this user only.
-	want := `cert-authority,principals="root" ` + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(mustSSHKey(t, f.userKey))))
-	if res.Line != want {
-		t.Errorf("line =\n%s\nwant\n%s", res.Line, want)
+	// The options in between set the session's SHOOSSH_* variables.
+	key := " " + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(mustSSHKey(t, f.userKey))))
+	if !strings.HasPrefix(res.Line, `cert-authority,principals="root",environment="`) || !strings.HasSuffix(res.Line, key) || strings.Count(res.Line, " ") != 2 {
+		t.Errorf("line = %s", res.Line)
 	}
 	if res.Identity != (Identity{Tenant: tenant, Object: userOID}) || res.Name != "david.cureton@example.com" {
 		t.Errorf("identity = %v, name %q", res.Identity, res.Name)
@@ -478,5 +480,58 @@ func TestPrivilegedSettings(t *testing.T) {
 		if _, err := ParseConfig(strings.NewReader("tenant " + tenant + "\naudience a\n" + bad + "\n")); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+func TestResultRoles(t *testing.T) {
+	f := newFixture(t, "")
+	c := f.v1Claims()
+	c["roles"] = []string{"yes", "SSH.Privileged"}
+	res, err := f.check("root", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.Roles, []string{"yes", "SSH.Privileged"}) {
+		t.Errorf("roles %q", res.Roles)
+	}
+}
+
+// The answer tells the session who logged in, through environment= options.
+func TestSessionEnvironment(t *testing.T) {
+	f := newFixture(t, "upn_change_role SSH.UPNChange\n")
+	f.v.Config.Path = "/etc/shoossh/verifier.conf"
+	c := f.v1Claims()
+	res, err := f.check("root", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`environment="SHOOSSH_TID=` + tenant + `"`,
+		`environment="SHOOSSH_OID=` + userOID + `"`,
+		`environment="SHOOSSH_UPN=` + c["upn"].(string) + `"`,
+		`environment="SHOOSSH_GRANT=/etc/shoossh/verifier.conf:`,
+	} {
+		if !strings.Contains(res.Line, want) {
+			t.Errorf("answer lacks %s: %s", want, res.Line)
+		}
+	}
+	if strings.Contains(res.Line, "UPN_CHANGED") || !strings.HasPrefix(res.Line, `cert-authority,principals="root",environment=`) {
+		t.Errorf("answer: %s", res.Line)
+	}
+	// A changed UPN let in by the role is flagged.
+	c["upn"], c["roles"] = "renamed@example.com", []string{"SSH.UPNChange"}
+	if res, err = f.check("root", c); err != nil || !strings.Contains(res.Line, `environment="SHOOSSH_UPN=renamed@example.com"`) || !strings.Contains(res.Line, `environment="SHOOSSH_UPN_CHANGED=1"`) {
+		t.Errorf("renamed: %v, %v", res, err)
+	}
+	// A per-user grant names its file and line.
+	f2 := newFixture(t, "")
+	f2.v.Config.Allow = nil
+	f2.v.UserRules = []UserRule{{Identity: Identity{Tenant: tenant, Object: userOID}, UPN: userUPN, Source: "/root/.shoossh/authorized_identities:3"}}
+	if res, err := f2.check("root", f2.v1Claims()); err != nil || !strings.Contains(res.Line, `environment="SHOOSSH_GRANT=/root/.shoossh/authorized_identities:3"`) {
+		t.Errorf("per-user grant: %v, %v", res, err)
+	}
+	// Values that can't be quoted safely are left out.
+	if got := environment(Identity{Tenant: tenant, Object: userOID}, `a"b@example.com`, "/home/x\\y:1", false); strings.Contains(got, "UPN") || strings.Contains(got, "GRANT") {
+		t.Errorf("unsafe values passed: %s", got)
 	}
 }

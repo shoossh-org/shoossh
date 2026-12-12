@@ -86,14 +86,15 @@ With --check-config, it only reads the configuration and reports any error.`,
 				return errors.New("denied")
 			}
 			if res.Note != "" {
-				logger.Printf("NOTE user=%s identity=%s: %s", res.User, res.Identity, res.Note)
+				logger.Printf("NOTE user=%s tid=%s oid=%s: %s", res.User, res.Identity.Tenant, res.Identity.Object, res.Note)
 			}
 			privileged := ""
 			if res.Privileged != "" {
 				privileged = fmt.Sprintf(" privileged=%q", res.Privileged)
 			}
-			logger.Printf("ALLOW user=%s identity=%s upn=%s rule=%q%s token_expires=%s",
-				res.User, res.Identity, res.Name, res.Rule, privileged, res.Expires.UTC().Format(time.RFC3339))
+			logger.Printf("ALLOW user=%s tid=%s oid=%s upn=%s roles=%q rule=%q%s token_expires=%s",
+				res.User, res.Identity.Tenant, res.Identity.Object, res.Name,
+				strings.Join(res.Roles, " "), res.Rule, privileged, res.Expires.UTC().Format(time.RFC3339))
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), res.Line)
 			return err
 		},
