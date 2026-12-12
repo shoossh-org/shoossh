@@ -9,7 +9,7 @@ Client and server both keep stock OpenSSH. shoosh adds two components:
 - **A TPM-aware Windows SSH agent**
 - **A server-side token verifier**
 
-> **Status:** working prototype. `shoosh` signs in to Entra, gets key-bound access tokens, issues SSH certificates and verifies them on the host. The TPM key, the Windows agent and protected refresh-token storage are still to come.
+> **Status:** working prototype. `shoosh` signs in to Entra, gets key-bound access tokens, issues SSH certificates, runs an SSH agent that renews them, and verifies them on the host. On Windows the refresh token is encrypted with DPAPI. The TPM key and the tray app are still to come, and the Windows side hasn't yet been run on Windows.
 
 ## Flow
 
@@ -104,7 +104,7 @@ Access tokens are short-lived. Before each one expires, the agent refreshes agai
 - **Entra ignored DPoP.** For this public client it issued plain bearer tokens.
 - **The refresh token is not bound to the key.** With SHR, the token request only names the key, and nothing in it is signed by the key. Entra accepted the refresh token with a request naming a different key, and issued an access token bound to that key.
 
-So a stolen access token is useless without the key, but a stolen **refresh token** is enough to get access tokens for a key of the thief's own, and to log in. Entra refresh tokens last up to 90 days. The agent must keep the refresh token in protected storage: DPAPI at minimum, or a blob sealed to the TPM. Windows' own sign-in broker (WAM), which binds refresh tokens to the device, is the alternative to evaluate.
+So a stolen access token is useless without the key, but a stolen **refresh token** is enough to get access tokens for a key of the thief's own, and to log in. Entra refresh tokens last up to 90 days. So the refresh token is never written in plain text on Windows: shoossh encrypts it with DPAPI for your Windows account, with a shoossh-specific extra secret. Other users, someone reading the disk offline, or a copy of the session file on another computer can't decrypt it; shoossh then asks you to sign in again. DPAPI doesn't stop malware running as you, which can ask Windows to decrypt the token. Sealing the token to the TPM, or Windows' own sign-in broker (WAM), which binds refresh tokens to the device, would close that gap. On Linux and macOS, which have no DPAPI, the token is stored in plain text in a file only you can read. `shoosh status` shows which applies.
 
 ([MSAL: proof-of-possession tokens](https://learn.microsoft.com/en-us/entra/msal/dotnet/advanced/proof-of-possession-tokens))
 
@@ -224,7 +224,7 @@ For each login, the verifier checks the token's Entra signature, issuer, tenant,
 |---------------|------------------|----------------|-------------------------------------------------|
 | ID token      | –                | Agent          | Sign-in and account details in the agent UI     |
 | Access token  | Yes (SHR)        | SSH host       | Short-lived authorization, carried in SSH cert  |
-| Refresh token | No               | Stays on agent | Silent renewal; must be kept in protected storage |
+| Refresh token | No               | Stays on agent | Silent renewal; encrypted with DPAPI on Windows   |
 
 ## Why one key for token binding and SSH
 

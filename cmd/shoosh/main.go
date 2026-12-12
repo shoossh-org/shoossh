@@ -296,6 +296,7 @@ func newStatusCmd(g *globalFlags) *cobra.Command {
 			fmt.Fprintf(out, "Client ID:      %s\n", s.ClientID)
 			fmt.Fprintf(out, "PoP scheme:     %s\n", s.Scheme)
 			fmt.Fprintf(out, "Key thumbprint: %s\n", s.KeyThumbprint)
+			fmt.Fprintf(out, "Refresh token:  %s\n", session.Describe(s.Protection))
 			fmt.Fprintf(out, "Signed in at:   %s\n", s.SignedInAt.Local().Format(time.RFC1123))
 			if key, err := keystore.Load(g.keyPath()); err != nil {
 				fmt.Fprintf(out, "Key:            unavailable (%v)\n", err)
