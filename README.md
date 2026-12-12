@@ -37,15 +37,16 @@ Your organisation already manages people in Microsoft Entra ID, with MFA, Condit
 ## How it works, briefly
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 40, "rankSpacing": 70}}}%%
 flowchart LR
     subgraph PC["Your computer"]
-        T["shoossh tray app<br/>key held in the TPM"]
-        C["ssh, PuTTY, WinSCP"]
+        T("shoossh tray app<br/>key held in the TPM")
+        C("ssh, PuTTY, WinSCP")
     end
-    E["Microsoft Entra ID<br/>sign-in, MFA, roles"]
+    E(["Microsoft Entra ID<br/>sign-in, MFA, roles"])
     subgraph SRV["Linux server"]
-        D["OpenSSH server"]
-        V["shoossh verifier<br/>who may log in as which account"]
+        D("OpenSSH server")
+        V("shoossh verifier<br/>who may log in as which account")
     end
 
     T -- "1 Sign in once" --> E
@@ -54,6 +55,17 @@ flowchart LR
     C -- "2 Connect" --> D
     D -- "3 Check this login" --> V
     E == "Trust: only Entra's signature counts" ==> V
+
+    classDef client fill:#e8f0fe,stroke:#5b8bd9,color:#1a2b4a
+    classDef idp fill:#fff3dc,stroke:#d99a2b,color:#4a3210
+    classDef host fill:#e7f5ec,stroke:#4ea672,color:#163a24
+    class T,C client
+    class E idp
+    class D,V host
+    style PC fill:#f6f9ff,stroke:#c3d3ee,color:#1a2b4a
+    style SRV fill:#f4fbf6,stroke:#bfe0ca,color:#163a24
+    linkStyle default stroke:#8a94a6,stroke-width:1.5px
+    linkStyle 5 stroke:#d99a2b,stroke-width:3px
 ```
 
 1. **On your computer**, the shoossh tray app signs you in to Microsoft once, and keeps a short-lived pass from Entra up to date in the background. It's tied to a key that never leaves your computer.
