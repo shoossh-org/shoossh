@@ -116,7 +116,10 @@ func TestConfirm(t *testing.T) {
 		{ConfirmNone, unbound, false},
 		{ConfirmForwarded, local, false},
 		{ConfirmForwarded, forwarded, true},
-		{ConfirmForwarded, unbound, true}, // can't tell: ask
+		{ConfirmForwarded, unbound, false}, // doesn't say: not asked
+		{ConfirmForwardedOrUnspecified, local, false},
+		{ConfirmForwardedOrUnspecified, forwarded, true},
+		{ConfirmForwardedOrUnspecified, unbound, true}, // can't tell: ask
 		{ConfirmAll, local, true},
 		{ConfirmAll, forwarded, true},
 		{ConfirmAll, unbound, true},
@@ -163,7 +166,7 @@ func TestConfirm(t *testing.T) {
 
 	// A forged session-bind is refused, and changes nothing.
 	answer = true
-	a.SetConfirm(ConfirmForwarded, func(r SignRequest) bool { asked = append(asked, r); return answer })
+	a.SetConfirm(ConfirmForwardedOrUnspecified, func(r SignRequest) bool { asked = append(asked, r); return answer })
 	c := connClient(t, a)
 	if err := bind(t, c, server1, false, server2); err == nil {
 		t.Error("accepted a session-bind signed by another key")
@@ -180,7 +183,7 @@ func keysEqual(a, b ssh.PublicKey) bool {
 }
 
 func TestParseConfirmMode(t *testing.T) {
-	for in, want := range map[string]ConfirmMode{"": ConfirmNone, "none": ConfirmNone, " All ": ConfirmAll, "forwarded": ConfirmForwarded} {
+	for in, want := range map[string]ConfirmMode{"": ConfirmNone, "none": ConfirmNone, " All ": ConfirmAll, "forwarded": ConfirmForwarded, "forwarded-or-unspecified": ConfirmForwardedOrUnspecified} {
 		if got, err := ParseConfirmMode(in); err != nil || got != want {
 			t.Errorf("%q: %q, %v", in, got, err)
 		}

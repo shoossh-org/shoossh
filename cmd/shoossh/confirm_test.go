@@ -77,6 +77,8 @@ func TestStricter(t *testing.T) {
 		{agent.ConfirmNone, agent.ConfirmForwarded, agent.ConfirmForwarded},
 		{agent.ConfirmAll, agent.ConfirmNone, agent.ConfirmAll},
 		{agent.ConfirmForwarded, agent.ConfirmAll, agent.ConfirmAll},
+		{agent.ConfirmForwarded, agent.ConfirmForwardedOrUnspecified, agent.ConfirmForwardedOrUnspecified},
+		{agent.ConfirmForwardedOrUnspecified, agent.ConfirmForwarded, agent.ConfirmForwardedOrUnspecified},
 	} {
 		if got := stricter(tc[0], tc[1]); got != tc[2] {
 			t.Errorf("stricter(%s, %s) = %s", tc[0], tc[1], got)
@@ -86,11 +88,11 @@ func TestStricter(t *testing.T) {
 
 func TestConfirmChoices(t *testing.T) {
 	c := confirmChoices("", "forwarded")
-	if len(c) != 4 || c[0].Label != "Default: only for requests forwarded from a server" || !c[0].Selected {
+	if len(c) != 5 || c[0].Label != "Default: only for requests forwarded from a server" || !c[0].Selected {
 		t.Errorf("choices = %+v", c)
 	}
 	c = confirmChoices("all", "")
-	if c[0].Label != "Default: never" || !c[3].Selected || c[0].Selected {
+	if c[0].Label != "Default: only for requests forwarded from a server" || !c[4].Selected || c[0].Selected {
 		t.Errorf("choices = %+v", c)
 	}
 }

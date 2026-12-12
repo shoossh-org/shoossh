@@ -68,7 +68,7 @@ func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
 	f.DurationVar(&o.margin, "renew-before", 15*time.Minute, "how long before the certificate expires to renew it")
 	f.BoolVar(&o.pageant, "pageant", true, "on Windows, also answer PuTTY and other Pageant clients on Pageant's named pipe, unless a real Pageant is running")
 	f.BoolVar(&o.window, "pageant-window", false, "on Windows, also answer Pageant's older window interface, which any program on the desktop could pose as")
-	f.StringVar(&o.confirm, "confirm", "", "ask with a pop-up before signing: all logins, forwarded ones, or none; the stricter of this and the settings applies")
+	f.StringVar(&o.confirm, "confirm", "", "ask with a pop-up before signing: all, forwarded-or-unspecified, forwarded or none; the stricter of this and the settings applies")
 }
 
 // runAgent serves the agent and renews its certificate until ctx is

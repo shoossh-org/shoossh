@@ -37,6 +37,9 @@ func keepConfirmMode(ctx context.Context, g *globalFlags, a *agent.Agent, floor 
 	apply := func() {
 		r, _ := settings.Load(g.dir) // invalid values are dropped, with warnings logged elsewhere
 		set, _ := agent.ParseConfirmMode(r.ConfirmLogins)
+		if r.ConfirmLogins == "" {
+			set = agent.DefaultConfirmMode
+		}
 		mode := stricter(floor, set)
 		if mode != current {
 			a.SetConfirm(mode, ask)
@@ -62,7 +65,7 @@ func keepConfirmMode(ctx context.Context, g *globalFlags, a *agent.Agent, floor 
 }
 
 func stricter(a, b agent.ConfirmMode) agent.ConfirmMode {
-	rank := map[agent.ConfirmMode]int{agent.ConfirmNone: 0, agent.ConfirmForwarded: 1, agent.ConfirmAll: 2}
+	rank := map[agent.ConfirmMode]int{agent.ConfirmNone: 0, agent.ConfirmForwarded: 1, agent.ConfirmForwardedOrUnspecified: 2, agent.ConfirmAll: 3}
 	if rank[b] > rank[a] {
 		return b
 	}
@@ -73,8 +76,10 @@ func describeConfirm(m agent.ConfirmMode) string {
 	switch m {
 	case agent.ConfirmAll:
 		return "every login"
+	case agent.ConfirmForwardedOrUnspecified:
+		return "forwarded or unspecified requests"
 	case agent.ConfirmForwarded:
-		return "forwarded requests, and clients that don't say"
+		return "forwarded requests"
 	}
 	return "never"
 }

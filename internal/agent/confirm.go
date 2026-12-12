@@ -16,22 +16,31 @@ type ConfirmMode string
 const (
 	// ConfirmNone signs without asking, as before.
 	ConfirmNone ConfirmMode = "none"
-	// ConfirmForwarded asks about requests forwarded from a server, and
-	// about requests from clients that don't say whether they're forwarded.
+	// ConfirmForwarded asks about requests the client says are forwarded
+	// from a server.
 	ConfirmForwarded ConfirmMode = "forwarded"
+	// ConfirmForwardedOrUnspecified also asks about requests whose client
+	// doesn't specify whether they're forwarded: PuTTY, OpenSSH before 8.9,
+	// and other SSH libraries.
+	ConfirmForwardedOrUnspecified ConfirmMode = "forwarded-or-unspecified"
 	// ConfirmAll asks about every request.
 	ConfirmAll ConfirmMode = "all"
 )
 
-// ParseConfirmMode parses a setting's value; "" means ConfirmNone.
+// DefaultConfirmMode applies when the confirm_logins setting isn't set:
+// ask about requests forwarded from a server.
+const DefaultConfirmMode = ConfirmForwarded
+
+// ParseConfirmMode parses a value; "" gives ConfirmNone, the least strict,
+// for a flag that only ever makes the setting stricter.
 func ParseConfirmMode(s string) (ConfirmMode, error) {
 	switch m := ConfirmMode(strings.ToLower(strings.TrimSpace(s))); m {
 	case "":
 		return ConfirmNone, nil
-	case ConfirmNone, ConfirmForwarded, ConfirmAll:
+	case ConfirmNone, ConfirmForwarded, ConfirmForwardedOrUnspecified, ConfirmAll:
 		return m, nil
 	}
-	return "", fmt.Errorf("%q: confirming logins is all, forwarded or none", s)
+	return "", fmt.Errorf("%q: confirming logins is all, forwarded-or-unspecified, forwarded or none", s)
 }
 
 // SignRequest describes a request to sign, for the user to approve.
@@ -70,8 +79,10 @@ func needsConfirm(mode ConfirmMode, r SignRequest) bool {
 	switch mode {
 	case ConfirmAll:
 		return true
-	case ConfirmForwarded:
+	case ConfirmForwardedOrUnspecified:
 		return r.Forwarded || !r.Bound
+	case ConfirmForwarded:
+		return r.Forwarded
 	}
 	return false
 }

@@ -50,10 +50,13 @@ const (
 	ClientID = "client_id"
 	APIScope = "api_scope"
 	// ConfirmLogins is the field's name, and its values.
-	ConfirmLogins    = "confirm_logins"
-	ConfirmAll       = "all"
-	ConfirmForwarded = "forwarded"
-	ConfirmNone      = "none"
+	ConfirmLogins      = "confirm_logins"
+	ConfirmAll         = "all"
+	ConfirmForwarded   = "forwarded"
+	ConfirmUnspecified = "forwarded-or-unspecified"
+	ConfirmNone        = "none"
+	// ConfirmDefault applies when nothing sets confirm_logins.
+	ConfirmDefault = ConfirmForwarded
 )
 
 // Resolved is the settings in effect, and where each came from.
@@ -251,11 +254,12 @@ func CheckScope(v string) (string, error) {
 	return v, nil
 }
 
-// CheckConfirm checks a confirm_logins value: all, forwarded or none.
+// CheckConfirm checks a confirm_logins value: all, forwarded-or-unspecified,
+// forwarded or none.
 func CheckConfirm(v string) (string, error) {
 	switch c := strings.ToLower(Clean(v)); c {
-	case ConfirmAll, ConfirmForwarded, ConfirmNone:
+	case ConfirmAll, ConfirmUnspecified, ConfirmForwarded, ConfirmNone:
 		return c, nil
 	}
-	return "", fmt.Errorf("confirming logins is all, forwarded or none, not %q", v)
+	return "", fmt.Errorf("confirming logins is all, forwarded-or-unspecified, forwarded or none, not %q", v)
 }

@@ -70,7 +70,7 @@ shoossh.`,
 			defer cancel()
 			t := &trayApp{g: g, opts: opts, quiet: quiet, logger: logger, ctx: ctx, cancel: cancel,
 				changed: make(chan struct{}, 1)}
-			t.settings = &settingsPage{t: t}
+			t.settings = newSettingsUI(t)
 			logger.Printf("tray starting: shoossh %s", currentBuild())
 			pointSSHAtAgent(logger, t.agentAddress())
 			systray.Run(t.onReady, t.onExit)
@@ -82,6 +82,14 @@ shoossh.`,
 	addAgentFlags(cmd, &opts)
 	cmd.Flags().BoolVar(&quiet, "quiet-until-set-up", false, "don't open Settings by itself while nothing is set up; wait to be asked")
 	return cmd
+}
+
+// settingsUI is the tray's Settings form: a native dialog on Windows, and
+// a page in the browser on Linux, which has no GUI toolkit shoossh could
+// use without a large dependency.
+type settingsUI interface {
+	open()  // show it, or bring it to the front
+	close() // close it, if it's open
 }
 
 // trayApp is the running tray. Menu clicks and status changes arrive on
@@ -100,7 +108,7 @@ type trayApp struct {
 	privLine              *systray.MenuItem
 	privDotSet            bool
 	signOut, settingsItem *systray.MenuItem
-	settings              *settingsPage
+	settings              settingsUI
 	// headlineDot and detailDot are the dots shown, set only on a change:
 	// on Windows each SetIcon writes a file and rebuilds the item.
 	headlineDot, detailDot tray.Dot
