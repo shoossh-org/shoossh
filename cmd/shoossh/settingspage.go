@@ -131,7 +131,10 @@ func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path 
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	h.Set("X-Frame-Options", "DENY")
-	h.Set("Referrer-Policy", "no-referrer")
+	// same-origin, not no-referrer: the secret address still never goes to
+	// another site, but under no-referrer browsers must send "Origin: null"
+	// with the form, which the check below rightly refuses.
+	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	// A page elsewhere can't know the secret path, but check the request
@@ -151,7 +154,7 @@ func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path 
 	switch r.Method {
 	case http.MethodGet:
 	case http.MethodPost:
-		if o := r.Header.Get("Origin"); o != "" && o != "http://"+host {
+		if !sameOrigin(r, host) {
 			http.Error(w, "wrong origin", http.StatusForbidden)
 			return
 		}
@@ -285,4 +288,15 @@ func sentence(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// sameOrigin reports whether a form post came from this page. Browsers
+// send Origin with every POST; "null" (a sandboxed frame, or a page with no
+// referrer) is refused. A browser's Sec-Fetch-Site, when sent, must agree.
+func sameOrigin(r *http.Request, host string) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		return false
+	}
+	o := r.Header.Get("Origin")
+	return o == "http://"+host || (o == "" && r.Header.Get("Sec-Fetch-Site") == "same-origin")
 }

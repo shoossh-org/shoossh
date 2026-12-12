@@ -102,6 +102,19 @@ func TestSettingsPage(t *testing.T) {
 	if code, _ := post(t, u, good, "http://evil.example"); code != http.StatusForbidden {
 		t.Errorf("cross-site post: %d", code)
 	}
+	for _, bad := range []string{"null", ""} {
+		if code, _ := post(t, u, good, bad); code != http.StatusForbidden {
+			t.Errorf("post with Origin %q: %d", bad, code)
+		}
+	}
+	// What a browser sends from the page itself.
+	req, _ = http.NewRequest(http.MethodPost, u, strings.NewReader(url.Values{"action": {"save"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.Header.Set("Origin", origin)
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Errorf("Sec-Fetch-Site cross-site: %v %v", resp, err)
+	}
 	if _, err := os.Stat(filepath.Join(dir, settings.FileName)); err == nil {
 		t.Fatal("cross-site post saved")
 	}
@@ -116,6 +129,11 @@ func TestSettingsPage(t *testing.T) {
 		t.Fatal("saved despite an error")
 	}
 
+	if resp, err := http.Get(u); err != nil || resp.Header.Get("Referrer-Policy") != "same-origin" {
+		t.Errorf("Referrer-Policy: %v", err)
+	} else {
+		resp.Body.Close()
+	}
 	code, body = post(t, u, good, origin)
 	if code != 200 || !strings.Contains(body, "Saved.") {
 		t.Fatalf("save: %d\n%s", code, body)
