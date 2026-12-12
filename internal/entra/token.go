@@ -2,10 +2,8 @@ package entra
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -94,38 +92,9 @@ func RequestAPIToken(ctx context.Context, cfg Config, prover *dpop.Prover, token
 		return nil, fmt.Errorf("unknown scheme %q", scheme)
 	}
 
-	body := form.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(body))
+	tr, err := postToken(ctx, client, tokenEndpoint, form)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		te := &TokenError{Status: resp.StatusCode}
-		_ = json.Unmarshal(data, te)
-		return nil, te
-	}
-
-	var tr struct {
-		AccessToken  string `json:"access_token"`
-		TokenType    string `json:"token_type"`
-		ExpiresIn    int64  `json:"expires_in"`
-		Scope        string `json:"scope"`
-		RefreshToken string `json:"refresh_token"`
-	}
-	if err := json.Unmarshal(data, &tr); err != nil {
-		return nil, fmt.Errorf("token response: %w", err)
 	}
 	if tr.AccessToken == "" {
 		return nil, errors.New("token response has no access_token")

@@ -22,7 +22,8 @@
 // token must be kept secret on its own.
 //
 // The login flow is adapted from OpenPubkey's StandardOp (Apache-2.0), the
-// provider opkssh uses, and uses the same zitadel/oidc client.
+// provider opkssh uses. Its OpenID Connect parts (discovery, the code
+// exchange, the ID token's checks) are shoossh's own, on go-jose.
 package entra
 
 import (

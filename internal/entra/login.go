@@ -6,6 +6,7 @@ package entra
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
 	"encoding/base64"
@@ -14,15 +15,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/shoossh-org/shoossh/internal/dpop"
-	"github.com/zitadel/oidc/v3/pkg/client/rp"
-	"github.com/zitadel/oidc/v3/pkg/oidc"
-	"golang.org/x/oauth2"
 )
 
 // defaultCallbackHTML is the page the browser shows after sign-in. It is
@@ -35,7 +34,7 @@ var defaultCallbackHTML string
 type LoginResult struct {
 	// IDToken is the verified ID token: who signed in.
 	IDToken string
-	Claims  *oidc.IDTokenClaims
+	Claims  *IDClaims
 	// RefreshToken is used in step 2 to get access tokens for APIs.
 	RefreshToken string
 	// TokenEndpoint is the discovered token endpoint, for step 2.
@@ -62,17 +61,20 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 		}
 	}()
 
-	transport := &dpop.Transport{Base: cfg.baseTransport(), Prover: prover}
-	httpClient := transport.Client()
-	if scheme != SchemeDPoP {
-		// SHR binds through request parameters, not a DPoP header.
-		httpClient = &http.Client{Transport: cfg.baseTransport()}
+	// Discovery and the issuer's keys: plain requests, no redirects.
+	plain := &http.Client{
+		Transport:     cfg.baseTransport(),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return dpop.ErrEndpointRedirect },
 	}
+	transport := &dpop.Transport{Base: cfg.baseTransport(), Prover: prover}
+	tokenClient := plain
+	if scheme == SchemeDPoP {
+		tokenClient = transport.Client()
+	} // SHR binds through request parameters, not a DPoP header.
 
-	// The sign-in's state, nonce and PKCE verifier stay in this process. The
-	// zitadel handlers keep them in browser cookies instead, but browsers
-	// share localhost cookies across every port, so another local app's
-	// "state" or "pkce" cookie can reach the callback and break sign-in.
+	// The sign-in's state, nonce and PKCE verifier stay in this process,
+	// not in browser cookies: browsers share localhost cookies across every
+	// port, so another local app's cookies could reach the callback.
 	state, err := randomString()
 	if err != nil {
 		return nil, err
@@ -92,9 +94,13 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 		return nil, err
 	}
 	loginPath := "/login/" + loginSecret
-	verifier := oauth2.GenerateVerifier()
+	// PKCE (RFC 7636): 32 random bytes, base64url, as the verifier.
+	verifier, err := randomString()
+	if err != nil {
+		return nil, err
+	}
 
-	chTokens := make(chan *oidc.Tokens[*oidc.IDTokenClaims], 1)
+	chTokens := make(chan *signInTokens, 1)
 	chErr := make(chan error, 1)
 	sendErr := func(err error) {
 		select {
@@ -103,43 +109,47 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 		}
 	}
 
-	relyingParty, err := rp.NewRelyingPartyOIDC(ctx,
-		cfg.IssuerURL(), cfg.ClientID, "", redirectURI.String(), LoginScopes,
-		rp.WithHTTPClient(httpClient),
-		// Public client: send client_id in the body, never a secret.
-		rp.WithAuthStyle(oauth2.AuthStyleInParams),
-		rp.WithSigningAlgsFromDiscovery(),
-		rp.WithVerifierOpts(
-			rp.WithIssuedAtOffset(time.Minute),
-			rp.WithNonce(func(context.Context) string { return nonce }),
-		),
-	)
+	p, err := discover(ctx, plain, cfg.IssuerURL())
 	if err != nil {
 		return nil, fmt.Errorf("OIDC discovery for %s: %w", cfg.IssuerURL(), err)
 	}
-	tokenEndpoint := relyingParty.OAuthConfig().Endpoint.TokenURL
+	tokenEndpoint := p.TokenEndpoint
 	if err := transport.SetTokenEndpoint(tokenEndpoint); err != nil {
 		return nil, err
 	}
 
-	authOpts := []rp.AuthURLOpt{
-		rp.WithCodeChallenge(oauth2.S256ChallengeFromVerifier(verifier)),
-		rp.AuthURLOpt(rp.WithURLParam("nonce", nonce)),
+	authParams := url.Values{
+		"client_id":             {cfg.ClientID},
+		"response_type":         {"code"},
+		"redirect_uri":          {redirectURI.String()},
+		"scope":                 {strings.Join(LoginScopes, " ")},
+		"state":                 {state},
+		"nonce":                 {nonce},
+		"code_challenge":        {pkceChallenge(verifier)},
+		"code_challenge_method": {"S256"},
 	}
-	if p := prompts(cfg.Prompt); len(p) > 0 {
-		authOpts = append(authOpts, rp.WithPrompt(p...))
+	if pr := prompts(cfg.Prompt); len(pr) > 0 {
+		authParams.Set("prompt", strings.Join(pr, " "))
 	}
-	exchangeOpts := []rp.CodeExchangeOpt{rp.WithCodeVerifier(verifier)}
+	// A public client: client_id in the body, never a secret.
+	exchange := url.Values{
+		"grant_type":    {"authorization_code"},
+		"client_id":     {cfg.ClientID},
+		"redirect_uri":  {redirectURI.String()},
+		"code_verifier": {verifier},
+	}
 	switch scheme {
 	case SchemeDPoP:
 		// Bind the authorization code to the key (RFC 9449, section 10).
-		authOpts = append(authOpts, rp.AuthURLOpt(rp.WithURLParam("dpop_jkt", prover.Thumbprint())))
+		authParams.Set("dpop_jkt", prover.Thumbprint())
 	case SchemeSHR:
-		for _, p := range shrParams(prover.Thumbprint()) {
-			exchangeOpts = append(exchangeOpts, rp.CodeExchangeOpt(p))
-		}
+		exchange.Set("token_type", "pop")
+		exchange.Set("req_cnf", reqCnf(prover.Thumbprint()))
 	}
-	authURL := rp.AuthURL(state, relyingParty, authOpts...)
+	authURL, err := p.authURL(authParams)
+	if err != nil {
+		return nil, err
+	}
 
 	callbackHTML := cfg.CallbackHTML
 	if callbackHTML == "" {
@@ -175,7 +185,11 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 			sendErr(fmt.Errorf("sign-in failed: %s: %s", e, firstLine(q.Get("error_description"))))
 			return
 		}
-		tokens, err := rp.CodeExchange[*oidc.IDTokenClaims](r.Context(), q.Get("code"), relyingParty, exchangeOpts...)
+		form := url.Values{"code": {q.Get("code")}}
+		for k, v := range exchange {
+			form[k] = v
+		}
+		tokens, err := exchangeCode(r.Context(), tokenClient, plain, p, cfg.ClientID, nonce, form)
 		if err != nil {
 			http.Error(w, "Sign-in failed. See shoossh for details.", http.StatusBadGateway)
 			sendErr(fmt.Errorf("sign-in failed: code exchange: %w", err))
@@ -213,7 +227,7 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 		}
 	}
 
-	var tokens *oidc.Tokens[*oidc.IDTokenClaims]
+	var tokens *signInTokens
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -227,7 +241,7 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 	}
 	result := &LoginResult{
 		IDToken:        tokens.IDToken,
-		Claims:         tokens.IDTokenClaims,
+		Claims:         tokens.Claims,
 		RefreshToken:   tokens.RefreshToken,
 		TokenEndpoint:  tokenEndpoint,
 		LoginTokenType: tokens.TokenType,
@@ -236,11 +250,26 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 	return result, nil
 }
 
-func shrParams(thumbprint string) []rp.URLParamOpt {
-	return []rp.URLParamOpt{
-		rp.WithURLParam("token_type", "pop"),
-		rp.WithURLParam("req_cnf", reqCnf(thumbprint)),
+// signInTokens are the code exchange's tokens, the ID token checked.
+type signInTokens struct {
+	tokenResponse
+	Claims *IDClaims
+}
+
+// exchangeCode redeems the authorization code and checks the ID token.
+func exchangeCode(ctx context.Context, tokenClient, plain *http.Client, p *provider, clientID, nonce string, form url.Values) (*signInTokens, error) {
+	tr, err := postToken(ctx, tokenClient, p.TokenEndpoint, form)
+	if err != nil {
+		return nil, err
 	}
+	if tr.IDToken == "" {
+		return nil, errors.New("the token response has no ID token")
+	}
+	claims, err := verifyIDToken(ctx, plain, p, clientID, nonce, tr.IDToken, tr.AccessToken, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return &signInTokens{tokenResponse: *tr, Claims: claims}, nil
 }
 
 // PromptAuto sends no prompt parameter, so Entra can sign the user in
@@ -284,4 +313,10 @@ func jwkThumbprint(raw json.RawMessage) string {
 		return ""
 	}
 	return t
+}
+
+// pkceChallenge is PKCE's S256 code challenge for verifier.
+func pkceChallenge(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
