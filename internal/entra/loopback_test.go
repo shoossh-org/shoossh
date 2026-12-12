@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -86,5 +87,37 @@ func TestListenLoopbackFixedPort(t *testing.T) {
 	}
 	if _, _, err := listenLoopback(nil, 70000); err == nil {
 		t.Error("port 70000 accepted")
+	}
+}
+
+// Configured redirect URIs: lookalike hosts and non-http are refused, and
+// the first free one is used.
+func TestListenFixed(t *testing.T) {
+	for _, bad := range []string{
+		"http://localhost.example.com:3000/cb", "http://127.0.0.1.example.com:3000/cb",
+		"https://localhost:3000/cb", "http://localhost/cb", "http://10.0.0.1:3000/cb",
+	} {
+		if _, _, err := listenLoopback([]string{bad}, 0); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	busy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	free, _ := net.Listen("tcp4", "127.0.0.1:0")
+	freePort := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+	u, lns, err := listenLoopback([]string{
+		"http://" + busy.Addr().String() + "/login-callback",
+		fmt.Sprintf("http://127.0.0.1:%d/login-callback", freePort),
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lns[0].Close()
+	if u.Port() != strconv.Itoa(freePort) {
+		t.Errorf("used %s, want port %d", u, freePort)
 	}
 }

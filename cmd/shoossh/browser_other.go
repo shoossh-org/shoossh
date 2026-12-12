@@ -2,12 +2,20 @@
 
 package main
 
-import "github.com/openpubkey/openpubkey/util"
+import (
+	"os/exec"
+	"runtime"
+)
 
-// openBrowser opens an http(s) URL in the default browser.
+// openBrowser opens an http(s) URL in the default browser: open on macOS,
+// xdg-open elsewhere. checkWebURL means the URL can't be read as an option.
 func openBrowser(raw string) error {
 	if err := checkWebURL(raw); err != nil {
 		return err
 	}
-	return util.OpenUrl(raw)
+	opener := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		opener = "open"
+	}
+	return exec.Command(opener, raw).Start()
 }

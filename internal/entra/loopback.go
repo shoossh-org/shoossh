@@ -7,8 +7,6 @@ import (
 	"net/url"
 	"strconv"
 	"syscall"
-
-	"github.com/openpubkey/openpubkey/providers"
 )
 
 // RedirectPath is the path of the loopback redirect URI. Register
@@ -25,7 +23,7 @@ const RedirectPath = "/login-callback"
 // used as it is, on both addresses, for a port forwarded over SSH.
 func listenLoopback(redirectURIs []string, port int) (*url.URL, []net.Listener, error) {
 	if len(redirectURIs) > 0 {
-		u, ln, err := providers.FindAvailablePort(redirectURIs)
+		u, ln, err := listenFixed(redirectURIs)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -82,4 +80,34 @@ func listenPort(port int) (*url.URL, []net.Listener, error) {
 	}
 	u := &url.URL{Scheme: "http", Host: net.JoinHostPort("localhost", strconv.Itoa(port)), Path: RedirectPath}
 	return u, lns, nil
+}
+
+// listenFixed listens on the first of the configured redirect URIs whose
+// address is free. Each must be http on localhost or a loopback IP,
+// compared exactly: a prefix match would let a name like
+// localhost.example.com, which DNS can point anywhere, take the callback
+// off this machine. The URI's own host is bound, so an IP literal pins one
+// address family, and the browser is sent to the same address.
+func listenFixed(redirectURIs []string) (*url.URL, net.Listener, error) {
+	var lastErr error
+	for _, raw := range redirectURIs {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "http" || u.Port() == "" {
+			return nil, nil, fmt.Errorf("redirect URI %q: want http://localhost:<port>/... or a loopback IP", raw)
+		}
+		if host := u.Hostname(); host != "localhost" && !isLoopbackIP(host) {
+			return nil, nil, fmt.Errorf("redirect URI %q is not on localhost", raw)
+		}
+		ln, err := net.Listen("tcp", u.Host)
+		if err == nil {
+			return u, ln, nil
+		}
+		lastErr = err
+	}
+	return nil, nil, fmt.Errorf("listen for the sign-in callback: none of the redirect URIs is free: %w", lastErr)
+}
+
+func isLoopbackIP(host string) bool {
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
