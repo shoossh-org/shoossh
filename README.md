@@ -171,6 +171,8 @@ shoossh agent --principal <unix-user> &
 shoossh login --tenant <directory-tenant-id> --client-id <client-app-id> --api-scope api://shoossh-ssh/ssh.login
 ```
 
+The sign-in callback listens on `localhost`, on any free port. If your browser is on another computer, forward a port over SSH and name it, for example `ssh -L 8400:localhost:8400 <host>` and then `shoossh login --redirect-port 8400` (or set `SHOOSSH_REDIRECT_PORT`, which the tray also uses). Entra ignores the port, so the registered redirect URI doesn't change.
+
 Without a running agent, `login` refuses, because the sign-in would be lost straight away. The exception is `login --api-scope`, which still prints an access token, for trying out a tenant; it says that the sign-in isn't kept. After a restart, sign in again.
 
 **Step 2: get a PoP access token for the API.** This asks the agent; the token is printed on stdout:

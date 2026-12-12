@@ -52,7 +52,7 @@ type LoginResult struct {
 // a refresh token. Every token request proves possession of prover's key.
 func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, error) {
 	scheme := cfg.scheme()
-	redirectURI, listeners, err := listenLoopback(cfg.RedirectURIs)
+	redirectURI, listeners, err := listenLoopback(cfg.RedirectURIs, cfg.RedirectPort)
 	if err != nil {
 		return nil, err
 	}

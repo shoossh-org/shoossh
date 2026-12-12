@@ -79,6 +79,10 @@ type Config struct {
 
 	// Issuer overrides the issuer derived from TenantID. For tests.
 	Issuer string
+	// RedirectPort, if set, is the local port for the sign-in callback, for
+	// example one forwarded over SSH from the computer with the browser.
+	RedirectPort int
+
 	// RedirectURIs, if set, are loopback redirect URIs with fixed ports,
 	// tried in order. By default the sign-in uses any free port on
 	// http://localhost, which Entra accepts for a registered

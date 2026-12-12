@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -121,6 +122,7 @@ func newLoginCmd(g *globalFlags) *cobra.Command {
 		tenant, clientID, schemeName, prompt, keyStore string
 		apiScopes                                      []string
 		noBrowser, jsonOut, allowUnbound               bool
+		redirectPort                                   int
 	)
 	cmd := &cobra.Command{
 		Use:   "login",
@@ -152,6 +154,7 @@ works without an agent, but the sign-in then lasts only for this command.`,
 			s, prover, rt, err := signIn(cmd.Context(), g, signInOptions{
 				tenant: tenant, clientID: clientID, scheme: scheme, prompt: prompt,
 				store: store, apiScopes: apiScopes, browser: !noBrowser, out: stderr,
+				redirectPort: redirectPort,
 			})
 			if err != nil {
 				return err
@@ -187,9 +190,10 @@ works without an agent, but the sign-in then lasts only for this command.`,
 	f.StringVar(&tenant, "tenant", getenv("SHOOSSH_TENANT"), "Entra directory (tenant) ID, a GUID")
 	f.StringVar(&clientID, "client-id", getenv("SHOOSSH_CLIENT_ID"), "application (client) ID of the public client app registration")
 	f.StringVar(&schemeName, "scheme", envOr("SHOOSSH_SCHEME", "shr"), "proof-of-possession scheme: shr (Entra signed HTTP request) or dpop (RFC 9449)")
-	f.StringVar(&prompt, "prompt", "select_account", "OIDC prompt parameter")
+	f.StringVar(&prompt, "prompt", entra.PromptAuto, "OIDC prompt parameter: auto (none sent, so the browser's Microsoft session can sign you in silently), select_account to choose an account, or login")
 	f.StringVar(&keyStore, "key-store", envOr("SHOOSSH_KEY_STORE", "auto"), "where to keep the key: auto (TPM if available), tpm, or software")
 	f.BoolVar(&noBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
+	f.IntVar(&redirectPort, "redirect-port", envPort(), "local port for the sign-in callback, for example one forwarded over SSH (default: any free port; env SHOOSSH_REDIRECT_PORT)")
 	addTokenFlags(f, &apiScopes, &jsonOut, &allowUnbound)
 	return cmd
 }
@@ -202,7 +206,28 @@ type signInOptions struct {
 	store            keystore.Store
 	apiScopes        []string
 	browser          bool
+	redirectPort     int       // 0: any free port
 	out              io.Writer // progress and warnings
+}
+
+// keepScopes returns the API scopes to save with a new sign-in: those asked
+// for, or else the ones saved by the last sign-in to the same tenant and app,
+// so a plain 'shoossh login' doesn't leave the agent without a scope.
+func keepScopes(g *globalFlags, o signInOptions) []string {
+	if len(o.apiScopes) > 0 {
+		return o.apiScopes
+	}
+	old, err := session.Load(g.sessionPath())
+	if err != nil || !strings.EqualFold(old.TenantID, o.tenant) || !strings.EqualFold(old.ClientID, o.clientID) {
+		return nil
+	}
+	return old.APIScopes
+}
+
+// envPort reads SHOOSSH_REDIRECT_PORT; 0 if unset or not a number.
+func envPort() int {
+	p, _ := strconv.Atoi(getenv("SHOOSSH_REDIRECT_PORT"))
+	return p
 }
 
 // signIn runs step 1 in the browser, saves the session's non-secret details,
@@ -230,6 +255,8 @@ func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Sess
 		Scheme:   o.scheme,
 		Prompt:   o.prompt,
 		Out:      o.out,
+		// Entra ignores the port of a localhost redirect URI.
+		RedirectPort: o.redirectPort,
 	}
 	if o.browser {
 		cfg.OpenURL = util.OpenUrl
@@ -247,7 +274,7 @@ func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Sess
 		TokenEndpoint: res.TokenEndpoint,
 		KeyThumbprint: prover.Thumbprint(),
 		IDToken:       res.IDToken,
-		APIScopes:     o.apiScopes,
+		APIScopes:     keepScopes(g, o),
 		SignedInAt:    time.Now().UTC(),
 	}
 	if c := res.Claims; c != nil {

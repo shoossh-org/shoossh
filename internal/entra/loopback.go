@@ -21,14 +21,18 @@ const RedirectPath = "/login-callback"
 // configured, it lets the system pick any free port, and listens on it on
 // both 127.0.0.1 and ::1, so the browser reaches it whichever address it
 // tries first for "localhost". Configured redirect URIs are tried in order
-// instead, for app registrations that list fixed ports.
-func listenLoopback(redirectURIs []string) (*url.URL, []net.Listener, error) {
+// instead, for app registrations that list fixed ports. A nonzero port is
+// used as it is, on both addresses, for a port forwarded over SSH.
+func listenLoopback(redirectURIs []string, port int) (*url.URL, []net.Listener, error) {
 	if len(redirectURIs) > 0 {
 		u, ln, err := providers.FindAvailablePort(redirectURIs)
 		if err != nil {
 			return nil, nil, err
 		}
 		return u, []net.Listener{ln}, nil
+	}
+	if port != 0 {
+		return listenPort(port)
 	}
 	var lastErr error
 	for range 10 {
@@ -55,4 +59,27 @@ func listenLoopback(redirectURIs []string) (*url.URL, []net.Listener, error) {
 		return u, lns, nil
 	}
 	return nil, nil, fmt.Errorf("listen for the sign-in callback: no port free on both 127.0.0.1 and ::1: %w", lastErr)
+}
+
+// listenPort listens on port on 127.0.0.1, and on ::1 if the system has an
+// IPv6 loopback. ssh -L binds both, so the forwarded port works either way.
+func listenPort(port int) (*url.URL, []net.Listener, error) {
+	if port < 1 || port > 65535 {
+		return nil, nil, fmt.Errorf("redirect port %d is not between 1 and 65535", port)
+	}
+	v4, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen for the sign-in callback on port %d: %w", port, err)
+	}
+	lns := []net.Listener{v4}
+	v6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
+	switch {
+	case err == nil:
+		lns = append(lns, v6)
+	case errors.Is(err, syscall.EADDRINUSE):
+		v4.Close()
+		return nil, nil, fmt.Errorf("listen for the sign-in callback on port %d: something else is listening on [::1]:%d", port, port)
+	}
+	u := &url.URL{Scheme: "http", Host: net.JoinHostPort("localhost", strconv.Itoa(port)), Path: RedirectPath}
+	return u, lns, nil
 }

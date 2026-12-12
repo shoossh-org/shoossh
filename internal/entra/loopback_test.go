@@ -12,7 +12,7 @@ import (
 // every loopback address the system has, so a browser reaches it whether
 // "localhost" means 127.0.0.1 or ::1 to it.
 func TestListenLoopbackAnyPort(t *testing.T) {
-	u, lns, err := listenLoopback(nil)
+	u, lns, err := listenLoopback(nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestListenLoopbackAnyPort(t *testing.T) {
 	t.Logf("listening on %d address(es) at %s", len(lns), u)
 
 	// Two sign-ins at once get different ports.
-	u2, lns2, err := listenLoopback(nil)
+	u2, lns2, err := listenLoopback(nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +55,36 @@ func TestListenLoopbackAnyPort(t *testing.T) {
 }
 
 func TestListenLoopbackRejectsNonLoopback(t *testing.T) {
-	_, _, err := listenLoopback([]string{"http://example.com:3000/login-callback"})
+	_, _, err := listenLoopback([]string{"http://example.com:3000/login-callback"}, 0)
 	if err == nil || !strings.Contains(err.Error(), "localhost") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestListenLoopbackFixedPort(t *testing.T) {
+	// Find a free port, then ask for it.
+	probe, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	probe.Close()
+
+	u, lns, err := listenLoopback(nil, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Port() != fmt.Sprint(port) || u.Hostname() != "localhost" {
+		t.Errorf("redirect URI = %s, want port %d", u, port)
+	}
+	// The port is taken now: a second sign-in on it fails clearly.
+	if _, _, err := listenLoopback(nil, port); err == nil || !strings.Contains(err.Error(), fmt.Sprint(port)) {
+		t.Errorf("second listen on a busy port: %v", err)
+	}
+	for _, ln := range lns {
+		ln.Close()
+	}
+	if _, _, err := listenLoopback(nil, 70000); err == nil {
+		t.Error("port 70000 accepted")
 	}
 }

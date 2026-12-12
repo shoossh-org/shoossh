@@ -300,6 +300,7 @@ func (t *trayApp) signInOptions() (signInOptions, error) {
 		// sign the user straight back in, as happens after every restart.
 		tenant: s.TenantID, clientID: s.ClientID, scheme: scheme, prompt: entra.PromptAuto,
 		store: store, apiScopes: s.APIScopes, browser: true, out: t.logger.Writer(),
+		redirectPort: envPort(),
 	}, nil
 }
 
