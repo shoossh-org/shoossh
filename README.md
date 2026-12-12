@@ -253,6 +253,16 @@ sudo DEBIAN_FRONTEND=noninteractive apt install ./dist/shoossh*.deb
 
 Without a tenant ID, the package installs but configures nothing, and says so. An existing `verifier.conf` takes precedence over preseeded answers. Purging the package removes its configuration, cache and log, but keeps the `shoossh` user, as Debian packages usually do.
 
+**Trying it without risking your access.** `shoossh-sshd-test` runs a second sshd on port 2222 that accepts only shoossh logins, and leaves the main sshd on port 22 alone. Install it alongside `shoossh-verifier`, and answer **No** to "Configure sshd to use the shoossh verifier?", so port 22 isn't changed either:
+
+```
+sudo apt install ./dist/shoossh_<version>_amd64.deb ./dist/shoossh-verifier_<version>_all.deb ./dist/shoossh-sshd-test_<version>_all.deb
+ssh -p 2222 <account>@<host>
+journalctl -u shoossh-sshd-test        # sshd's side of each login
+```
+
+It runs as the `shoossh-sshd-test` service, with its own `/etc/shoossh/sshd-test.conf`, and reuses the host's SSH host keys. It doesn't read `sshd_config.d`. `authorized_keys` and passwords are off, so a login on port 2222 can only have come through shoossh, and the verifier's log says which rule allowed it. Open port 2222 in the host's firewall if there is one. Once shoossh works, remove `shoossh-sshd-test` and `dpkg-reconfigure shoossh-verifier` to configure the main sshd.
+
 *By hand, on other systems:* `sshd` only runs an `AuthorizedKeysCommand` that root owns, so install it root-owned:
 
 ```
