@@ -33,13 +33,15 @@ type fakeEntra struct {
 	scheme       Scheme // binding the server honours; "" issues bearer tokens
 	requireNonce bool
 
-	mu               sync.Mutex
-	nonce            string
-	codes            map[string]*authCode
-	refreshTokens    map[string]string // refresh token -> bound key thumbprint
-	seenJTI          map[string]bool
-	nonceRetries     int
-	authorizeDPoPJKT string
+	mu                 sync.Mutex
+	nonce              string
+	codes              map[string]*authCode
+	refreshTokens      map[string]string // refresh token -> bound key thumbprint
+	seenJTI            map[string]bool
+	nonceRetries       int
+	authorizeDPoPJKT   string
+	authorizePrompt    string
+	authorizeHasPrompt bool
 }
 
 type authCode struct {
@@ -107,6 +109,7 @@ func (f *fakeEntra) authorize(w http.ResponseWriter, r *http.Request) {
 		challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), dpopJKT: q.Get("dpop_jkt"),
 	}
 	f.authorizeDPoPJKT = q.Get("dpop_jkt")
+	f.authorizePrompt, f.authorizeHasPrompt = q.Get("prompt"), q.Has("prompt")
 	f.mu.Unlock()
 	redirect, _ := url.Parse(q.Get("redirect_uri"))
 	rq := redirect.Query()

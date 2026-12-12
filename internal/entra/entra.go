@@ -66,15 +66,6 @@ func (s Scheme) expectedTokenType() string {
 // for the refresh token that step 2 uses.
 var LoginScopes = []string{"openid", "profile", "email", "offline_access"}
 
-// DefaultRedirectURIs are the loopback redirect URIs tried in order, as in
-// opkssh. Entra ignores the port of an http://localhost redirect URI for public
-// clients, so registering http://localhost/login-callback covers all of them.
-var DefaultRedirectURIs = []string{
-	"http://localhost:3000/login-callback",
-	"http://localhost:10001/login-callback",
-	"http://localhost:11110/login-callback",
-}
-
 // Config describes the Entra app registration and how to sign in.
 type Config struct {
 	// TenantID is the directory (tenant) ID, a GUID. Entra's discovery document
@@ -88,9 +79,13 @@ type Config struct {
 
 	// Issuer overrides the issuer derived from TenantID. For tests.
 	Issuer string
-	// RedirectURIs overrides DefaultRedirectURIs.
+	// RedirectURIs, if set, are loopback redirect URIs with fixed ports,
+	// tried in order. By default the sign-in uses any free port on
+	// http://localhost, which Entra accepts for a registered
+	// http://localhost/login-callback.
 	RedirectURIs []string
-	// Prompt is the OIDC prompt parameter. Defaults to "select_account".
+	// Prompt is the OIDC prompt parameter. Defaults to "select_account";
+	// PromptAuto sends none, for single sign-on.
 	Prompt string
 	// OpenURL opens the sign-in page. If nil, the URL is only printed.
 	OpenURL func(string) error

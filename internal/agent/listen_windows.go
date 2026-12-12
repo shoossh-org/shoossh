@@ -36,10 +36,15 @@ func Listen(address string) (net.Listener, error) {
 
 // Ping reports whether an agent is answering at address.
 func Ping(address string) error {
-	timeout := time.Second
-	c, err := winio.DialPipe(address, &timeout)
+	c, err := Dial(address)
 	if err != nil {
 		return err
 	}
 	return c.Close()
+}
+
+// Dial connects to the agent's named pipe.
+func Dial(address string) (net.Conn, error) {
+	timeout := time.Second
+	return winio.DialPipe(address, &timeout)
 }

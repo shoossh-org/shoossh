@@ -228,3 +228,20 @@ func TestTokenErrorDropsEntraTraceIDs(t *testing.T) {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
+
+// The default forces the account picker; PromptAuto sends no prompt, so the
+// browser's existing session can sign the user in.
+func TestPrompt(t *testing.T) {
+	for _, c := range []struct {
+		prompt, want string
+		sent         bool
+	}{{"", "select_account", true}, {PromptAuto, "", false}, {"login", "login", true}} {
+		f := newFakeEntra(t, SchemeSHR)
+		cfg := testConfig(t, f, SchemeSHR)
+		cfg.Prompt = c.prompt
+		login(t, f, cfg, newProver(t))
+		if f.authorizeHasPrompt != c.sent || f.authorizePrompt != c.want {
+			t.Errorf("Prompt %q: sent %v %q; want %v %q", c.prompt, f.authorizeHasPrompt, f.authorizePrompt, c.sent, c.want)
+		}
+	}
+}

@@ -26,9 +26,26 @@ var ErrReadOnly = errors.New("the shoossh agent is read-only")
 type Agent struct {
 	now func() time.Time
 
-	mu     sync.RWMutex
-	signer ssh.Signer
-	cert   *ssh.Certificate
+	mu         sync.RWMutex
+	signer     ssh.Signer
+	cert       *ssh.Certificate
+	extensions map[string]ExtensionFunc
+}
+
+// ExtensionFunc answers an agent protocol extension request. Its reply is
+// sent to the client after an SSH_AGENT_SUCCESS byte.
+type ExtensionFunc func(contents []byte) ([]byte, error)
+
+// HandleExtension registers fn for extension requests of type name, such as
+// refresh-token@shoossh.org. Only the user's own processes can connect to
+// the agent.
+func (a *Agent) HandleExtension(name string, fn ExtensionFunc) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.extensions == nil {
+		a.extensions = map[string]ExtensionFunc{}
+	}
+	a.extensions[name] = fn
 }
 
 var _ sshagent.ExtendedAgent = (*Agent)(nil)
@@ -145,6 +162,38 @@ func (a *Agent) Lock([]byte) error { return ErrReadOnly }
 func (a *Agent) Unlock([]byte) error { return ErrReadOnly }
 
 // Extension implements agent.ExtendedAgent.
-func (a *Agent) Extension(string, []byte) ([]byte, error) {
-	return nil, sshagent.ErrExtensionUnsupported
+func (a *Agent) Extension(name string, contents []byte) ([]byte, error) {
+	a.mu.RLock()
+	fn := a.extensions[name]
+	a.mu.RUnlock()
+	if fn == nil {
+		return nil, sshagent.ErrExtensionUnsupported
+	}
+	reply, err := fn(contents)
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte{agentSuccess}, reply...), nil
+}
+
+// agentSuccess is SSH_AGENT_SUCCESS. The x/crypto server sends an extension's
+// reply as the whole response message, so it must start with a message type.
+const agentSuccess = 6
+
+// CallExtension sends an extension request to the agent at address and
+// returns its reply.
+func CallExtension(address, name string, contents []byte) ([]byte, error) {
+	conn, err := Dial(address)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	reply, err := sshagent.NewClient(conn).Extension(name, contents)
+	if err != nil {
+		return nil, err
+	}
+	if len(reply) == 0 || reply[0] != agentSuccess {
+		return nil, errors.New("agent: unexpected extension reply")
+	}
+	return reply[1:], nil
 }

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/shoossh-org/shoossh/internal/agent"
-	"github.com/shoossh-org/shoossh/internal/entra"
+	"github.com/shoossh-org/shoossh/internal/secret"
 	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"github.com/spf13/cobra"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -27,10 +27,13 @@ func newAgentCmd(g *globalFlags) *cobra.Command {
 		Use:   "agent",
 		Short: "Run the shoossh SSH agent, renewing the certificate automatically",
 		Long: `Run an SSH agent that offers a shoossh certificate and renews it before it
-expires. Sign in once with 'shoossh login'; the agent then gets a fresh PoP
-access token and certificate shortly before each one expires, for as long as
-the refresh token lasts. If the refresh token stops working, the agent waits
-for a new 'shoossh login' and carries on without a restart.
+expires. Sign in with 'shoossh login' (or from the tray) while it runs; the
+agent then gets a fresh PoP access token and certificate shortly before each
+one expires, for as long as the refresh token lasts.
+
+The refresh token is kept only in the agent's memory, never on disk, so it
+is gone when the agent stops: sign in again after a restart. If it stops
+working, the agent waits for a new sign-in and carries on.
 
 The key never leaves the agent: ssh asks the agent to sign each login.
 
@@ -79,6 +82,11 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	if err != nil {
 		return err
 	}
+	if err := secret.HardenProcess(); err != nil {
+		logger.Printf("couldn't protect the agent's memory from other processes: %v", err)
+	}
+	holder := &tokenHolder{g: g}
+	holder.serveExtensions(ctx, a)
 	address := o.address
 	if address == "" {
 		address = agent.DefaultAddress(g.dir)
@@ -95,7 +103,7 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	pid := os.Getpid()
 	last := agent.State("")
 	r := &agent.Renewer{
-		Issue:  issuer(g, principals),
+		Issue:  issuer(holder, principals),
 		Agent:  a,
 		Margin: o.margin,
 		OnStatus: func(s agent.Status) {
@@ -110,6 +118,7 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 			}
 		},
 	}
+	holder.onChange = r.Kick // a new sign-in: renew now
 	if ready != nil {
 		ready(address, r)
 	}
@@ -151,25 +160,12 @@ func logStatus(logger *log.Logger, s agent.Status, last agent.State) {
 	}
 }
 
-// issuer returns the agent's way of getting a new certificate. It reloads the
-// session each time, so a new 'shoossh login' is picked up without a restart.
-func issuer(g *globalFlags, principals []string) func(context.Context) (*agent.Issued, error) {
-	var deadRefreshToken string // the refresh token Entra last refused
+// issuer returns the agent's way of getting a new certificate, from the
+// refresh token it holds in memory. A new sign-in is handed over through
+// extRefreshToken and used at once.
+func issuer(h *tokenHolder, principals []string) func(context.Context) (*agent.Issued, error) {
 	return func(ctx context.Context) (*agent.Issued, error) {
-		s, key, prover, err := loadSignedIn(g)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", agent.ErrSignInRequired, err)
-		}
-		if s.RefreshToken == deadRefreshToken {
-			// Don't ask Entra again until the user signs in.
-			return nil, fmt.Errorf("%w: Entra refused the refresh token", agent.ErrSignInRequired)
-		}
-		tok, err := fetchToken(ctx, io.Discard, g, s, prover, nil, false)
-		var te *entra.TokenError
-		if errors.As(err, &te) && (te.Code == "invalid_grant" || te.Code == "interaction_required") {
-			deadRefreshToken = s.RefreshToken
-			return nil, fmt.Errorf("%w: %v", agent.ErrSignInRequired, err)
-		}
+		tok, s, key, err := h.accessToken(ctx, nil, false)
 		if err != nil {
 			return nil, err
 		}

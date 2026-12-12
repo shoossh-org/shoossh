@@ -87,6 +87,8 @@ type trayApp struct {
 	lastStart   time.Time
 	signingIn   bool
 	signInError string
+	// autoSignInDone: the tray has already signed in once by itself.
+	autoSignInDone bool
 }
 
 func (t *trayApp) onReady() {
@@ -223,6 +225,17 @@ func (t *trayApp) refresh() {
 		}
 	}
 
+	// The refresh token is only ever in memory, so a newly started agent
+	// needs a sign-in: start one by itself, once, instead of waiting for a
+	// click.
+	if v.SignInNeeded && running && !signingIn && !t.autoSignInDone {
+		if _, err := t.signInOptions(); err == nil {
+			t.autoSignInDone = true
+			t.logger.Printf("signing in automatically, as the agent holds no refresh token")
+			t.startSignIn()
+		}
+	}
+
 	systray.SetIcon(trayIcon(v.Kind))
 	systray.SetTooltip(v.Tooltip)
 	t.headline.SetTitle(v.Headline)
@@ -260,12 +273,11 @@ func (t *trayApp) refresh() {
 // scopes, and keeps the key where it is.
 func (t *trayApp) signInOptions() (signInOptions, error) {
 	s, err := session.Load(t.g.sessionPath())
-	if err != nil && !errors.Is(err, session.ErrCantDecrypt) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return signInOptions{}, err
 	}
 	if s == nil {
-		// The session can't be decrypted here, so its settings are lost
-		// with it: fall back to the environment.
+		// Never signed in here: fall back to the environment.
 		s = &session.Session{TenantID: getenv("SHOOSSH_TENANT"), ClientID: getenv("SHOOSSH_CLIENT_ID"),
 			Scheme: envOr("SHOOSSH_SCHEME", "shr")}
 		if scope := getenv("SHOOSSH_API_SCOPE"); scope != "" {
@@ -284,7 +296,9 @@ func (t *trayApp) signInOptions() (signInOptions, error) {
 		store = k.Store
 	}
 	return signInOptions{
-		tenant: s.TenantID, clientID: s.ClientID, scheme: scheme, prompt: "select_account",
+		// No forced account picker: the browser's existing Entra session can
+		// sign the user straight back in, as happens after every restart.
+		tenant: s.TenantID, clientID: s.ClientID, scheme: scheme, prompt: entra.PromptAuto,
 		store: store, apiScopes: s.APIScopes, browser: true, out: t.logger.Writer(),
 	}, nil
 }
@@ -310,7 +324,12 @@ func (t *trayApp) startSignIn() {
 		defer t.wg.Done()
 		ctx, cancel := context.WithTimeout(t.ctx, traySignInLimit)
 		defer cancel()
-		_, _, err := signIn(ctx, t.g, opts)
+		_, _, rt, err := signIn(ctx, t.g, opts)
+		if err == nil {
+			// The agent, in this process or another, keeps the refresh
+			// token in memory; nothing writes it to disk.
+			err = handToAgent(t.g, rt)
+		}
 		t.mu.Lock()
 		t.signingIn = false
 		if err != nil {
@@ -321,10 +340,6 @@ func (t *trayApp) startSignIn() {
 			t.logger.Printf("sign-in failed: %v", err)
 		} else {
 			t.agentErr = nil
-			t.lastStart = time.Time{} // start the agent now if it isn't running
-			if t.renewer != nil {
-				t.renewer.Kick()
-			}
 		}
 		t.mu.Unlock()
 		t.poke()

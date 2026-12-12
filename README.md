@@ -23,12 +23,12 @@ Both are one command-line program, `shoossh`.
 | Renewing SSH agent | `shoossh agent` | Works on Linux. The Windows named pipe is untested |
 | Tray app | `shoossh tray` | Works on Linux (StatusNotifierItem). Untested on Windows; not built for macOS |
 | TPM key | `shoossh login --key-store` | Windows only; untested. Falls back to a software key elsewhere |
-| Refresh token at rest | | DPAPI on Windows, untested. Plain text in an owner-only file elsewhere |
+| Refresh token | | Kept only in the agent's memory, never on disk. Encrypted in memory with CryptProtectMemory on Windows (untested); the agent is non-dumpable on Linux |
 
 Known gaps:
 
-- **Entra doesn't bind the refresh token to the key.** A stolen refresh token can mint tokens for another key. DPAPI stops other users and copied files, but not malware running as you. See [step 3](#3-get-and-renew-the-api-access-token).
-- **Windows testing:** the TPM calls, DPAPI, the named pipe and the tray need a first run on Windows.
+- **Entra doesn't bind the refresh token to the key.** A stolen refresh token can mint tokens for another key. Keeping it only in the agent's memory means there's no file to copy, but malware running as you can still ask the agent for access tokens. See [step 3](#3-get-and-renew-the-api-access-token).
+- **Windows testing:** the TPM calls, CryptProtectMemory, the named pipe and the tray need a first run on Windows.
 - **Packaging:** Debian packages for the verifier (see [step 4](#trying-it-the-shoossh-sign-in-tool)), built but not yet installed on a real host. Nothing yet for Windows (an installer, or a signed binary) or other Linux distributions. No licence has been chosen yet.
 
 ## Flow
@@ -49,7 +49,7 @@ sequenceDiagram
         I-->>A: Return authorization code via browser redirect
         A->>I: Exchange authorization code, naming the key (req_cnf)
         I-->>A: ID token and refresh token
-        Note over A: Use ID token for sign-in details and keep refresh token in protected storage
+        Note over A: Use ID token for sign-in details and keep refresh token in memory only
     end
 
     rect rgb(236, 246, 238)
@@ -97,7 +97,7 @@ The agent opens the browser for an Entra sign-in: the OIDC authorization code fl
 When the agent exchanges the authorization code at Entra's token endpoint, it names the key, as described in step 3. Entra returns:
 
 - an **ID token**, signed evidence of who authenticated. The agent uses it to show account details in its interface.
-- a **refresh token**, which the agent keeps for step 3.
+- a **refresh token**, which the agent keeps in memory for step 3. It is never written to disk.
 
 Entra also returns an access token for Microsoft Graph, which the agent doesn't use.
 
@@ -124,7 +124,14 @@ Access tokens are short-lived. Before each one expires, the agent refreshes agai
 - **Entra ignored DPoP.** For this public client it issued plain bearer tokens.
 - **The refresh token is not bound to the key.** With SHR, the token request only names the key, and nothing in it is signed by the key. Entra accepted the refresh token with a request naming a different key, and issued an access token bound to that key.
 
-So a stolen access token is useless without the key, but a stolen **refresh token** is enough to get access tokens for a key of the thief's own, and to log in. Entra refresh tokens last up to 90 days. So the refresh token is never written in plain text on Windows: shoossh encrypts it with DPAPI for your Windows account, with a shoossh-specific extra secret. Other users, someone reading the disk offline, or a copy of the session file on another computer can't decrypt it; shoossh then asks you to sign in again. DPAPI doesn't stop malware running as you, which can ask Windows to decrypt the token. Sealing the token to the TPM, or Windows' own sign-in broker (WAM), which binds refresh tokens to the device, would close that gap. On Linux and macOS, which have no DPAPI, the token is stored in plain text in a file only you can read. `shoossh status` shows which applies.
+So a stolen access token is useless without the key, but a stolen **refresh token** is enough to get access tokens for a key of the thief's own, and to log in. Entra refresh tokens last up to 90 days. So shoossh never writes the refresh token to disk. Only the running agent (or the tray, which runs it) holds it, in memory:
+
+- `shoossh login` and the tray's **Sign in…** hand the new refresh token to the agent over its pipe or socket, which only your account can open. Other commands, such as `shoossh token` and `shoossh ssh-cert`, ask the agent for an access token. No request ever returns the refresh token itself.
+- On Windows the token is encrypted in memory with `CryptProtectMemory`, decrypted only while a request is sent, so it doesn't appear in crash dumps, the page file or the hibernation file. On Linux the agent marks itself non-dumpable, so other programs running as you can't attach a debugger or read its memory (root still can), and it writes no core dumps.
+- When the agent stops, or the computer restarts, the token is gone, and you sign in again. The tray does that by itself when it starts. It doesn't force the account picker, so if the browser is still signed in to Microsoft, the sign-in usually finishes without a prompt.
+- Older versions saved the token in the session file. shoossh removes it from there the first time it reads the file.
+
+This leaves nothing on disk for someone to copy: other users, someone reading the disk offline, or malware that only reads files. It doesn't stop malware running as you from asking the agent for access tokens, just as it can ask the agent to sign SSH logins. Windows' own sign-in broker (WAM), which binds refresh tokens to the device, would make a stolen token useless elsewhere.
 
 ([MSAL: proof-of-possession tokens](https://learn.microsoft.com/en-us/entra/msal/dotnet/advanced/proof-of-possession-tokens))
 
@@ -155,23 +162,26 @@ go build ./cmd/shoossh
 **Entra app registrations.** You need two:
 
 1. **The API.** In its *Expose an API* page, set an Application ID URI (for example `api://shoossh-ssh`) and add a scope named `ssh.login`.
-2. **The client.** Add a *Mobile and desktop applications* platform with the redirect URI `http://localhost/login-callback`. Entra ignores the port of a `localhost` redirect URI, so this covers every port `shoossh login` tries. Set *Allow public client flows* to **Yes**. Under *API permissions*, add the API's `ssh.login` scope.
+2. **The client.** Add a *Mobile and desktop applications* platform with the redirect URI `http://localhost/login-callback`. Entra ignores the port of a `localhost` redirect URI, so `shoossh login` can use any free port: it lets the system pick one each time. Set *Allow public client flows* to **Yes**. Under *API permissions*, add the API's `ssh.login` scope.
 
-**Step 1: sign in.** This opens the browser, then saves the refresh token and the key under your user config directory:
+**Step 1: start the agent and sign in.** The refresh token is kept only in the agent's memory, so start the agent first: the tray app (see below), or `shoossh agent` in another terminal. Then sign in. This opens the browser, saves the key and the sign-in details under your user config directory, and hands the refresh token to the agent:
 
 ```
-shoossh login --tenant <directory-tenant-id> --client-id <client-app-id>
+shoossh agent --principal <unix-user> &
+shoossh login --tenant <directory-tenant-id> --client-id <client-app-id> --api-scope api://shoossh-ssh/ssh.login
 ```
 
-**Step 2: get a PoP access token for the API.** The token is printed on stdout:
+Without a running agent, `login` refuses, because the sign-in would be lost straight away. The exception is `login --api-scope`, which still prints an access token, for trying out a tenant; it says that the sign-in isn't kept. After a restart, sign in again.
+
+**Step 2: get a PoP access token for the API.** This asks the agent; the token is printed on stdout:
 
 ```
 shoossh token --api-scope api://shoossh-ssh/ssh.login
 ```
 
-You can do both in one go with `shoossh login ... --api-scope api://shoossh-ssh/ssh.login`. `shoossh status` shows who is signed in and the key's thumbprint.
+`shoossh status` shows who is signed in, the key's thumbprint and the agent's state.
 
-**Step 3: get an SSH certificate.** This fetches a fresh access token and writes `~/.ssh/id_shoossh`, `id_shoossh.pub` and `id_shoossh-cert.pub`:
+**Step 3: get an SSH certificate.** This gets a fresh access token from the agent and writes `~/.ssh/id_shoossh`, `id_shoossh.pub` and `id_shoossh-cert.pub`:
 
 ```
 shoossh ssh-cert --principal <unix-user>
@@ -183,13 +193,13 @@ The certificate is signed by the shoossh key itself, and carries the access toke
 
 A TPM key can't be written to a file, so with one `ssh-cert` refuses and you use the agent instead.
 
-**Or run the agent, which renews automatically.** Instead of running `ssh-cert` every hour, run the shoossh SSH agent:
+**Or let the agent do it.** Instead of running `ssh-cert` every hour, point `ssh` at the shoossh agent from step 1, which is also an SSH agent:
 
 ```
 shoossh agent --principal root --principal alice
 ```
 
-The agent offers the current certificate to `ssh`, and signs each login itself, so the key never leaves it and no key file is written. It gets a fresh token and certificate 15 minutes before each one expires (`--renew-before` changes that). It checks that deadline every 15 seconds, so a computer waking from sleep renews straight away. Network errors are retried with backoff, from 30 seconds up to 5 minutes. If Entra refuses the refresh token, the agent reports *sign-in required* and stops asking Entra. It picks up the next `shoossh login` within a minute, without a restart. If that sign-in created a new key, such as moving to the TPM, the agent switches to it. `shoossh status` shows the agent's state, the certificate's expiry and the next renewal.
+The agent offers the current certificate to `ssh`, and signs each login itself, so the key never leaves it and no key file is written. It gets a fresh token and certificate 15 minutes before each one expires (`--renew-before` changes that). It checks that deadline every 15 seconds, so a computer waking from sleep renews straight away. Network errors are retried with backoff, from 30 seconds up to 5 minutes. If Entra refuses the refresh token, the agent forgets it, reports *sign-in required* and stops asking Entra. A new `shoossh login` takes effect at once, without a restart. A newly started agent also reports *sign-in required* until you sign in. If that sign-in created a new key, such as moving to the TPM, the agent switches to it. `shoossh status` shows the agent's state, the certificate's expiry and the next renewal.
 
 Point `ssh` at the agent:
 
@@ -209,7 +219,7 @@ Point `ssh` at the agent:
 | Orange **!** | No usable certificate: sign-in required, or renewal failing after the certificate expired |
 | Grey swoosh | No agent is running |
 
-The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. It also has **Renew now**, **Open log** (`tray.log` in the `shoossh` settings folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoossh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. You need to run `shoossh login` once before the tray can sign you in, because the tray takes the tenant and app from that sign-in.
+The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. When the tray starts and its agent holds no refresh token, it does this once by itself. It also has **Renew now**, **Open log** (`tray.log` in the `shoossh` settings folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoossh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. The tray takes the tenant and app from your last sign-in, so run `shoossh login` once while it is running, or set `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID` and `SHOOSSH_API_SCOPE`.
 
 On Windows, build the tray as a GUI program so no console window opens, and start it at logon:
 
@@ -319,7 +329,7 @@ Role values are matched exactly, case included, as Entra issues them. Role chang
 |---------------|------------------|----------------|-------------------------------------------------|
 | ID token      | –                | Agent          | Sign-in and account details in the agent UI     |
 | Access token  | Yes (SHR)        | SSH host       | Short-lived authorization, carried in SSH cert  |
-| Refresh token | No               | Stays on agent | Silent renewal; encrypted with DPAPI on Windows   |
+| Refresh token | No               | Agent's memory | Silent renewal; never written to disk           |
 
 ## Why one key for token binding and SSH
 

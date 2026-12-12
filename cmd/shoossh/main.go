@@ -127,9 +127,11 @@ func newLoginCmd(g *globalFlags) *cobra.Command {
 		Short: "Sign in through the browser (step 1), optionally getting an API token too",
 		Long: `Sign in to Entra ID as a public client: authorization code flow with PKCE and
 a loopback redirect, with every token request proving possession of the
-shoossh key. Saves the refresh token for 'shoossh token'.
+shoossh key. The refresh token is handed to the running shoossh agent (or
+tray), which keeps it only in memory; it is never written to disk.
 
-With --api-scope, also runs step 2 and prints the API access token.`,
+With --api-scope, also runs step 2 and prints the API access token. That
+works without an agent, but the sign-in then lasts only for this command.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if tenant == "" || clientID == "" {
 				return errors.New("--tenant and --client-id are required (or set SHOOSSH_TENANT and SHOOSSH_CLIENT_ID)")
@@ -142,18 +144,43 @@ With --api-scope, also runs step 2 and prints the API access token.`,
 			if err != nil {
 				return err
 			}
-			s, prover, err := signIn(cmd.Context(), g, signInOptions{
+			stderr := cmd.ErrOrStderr()
+			if len(apiScopes) == 0 && agent.Ping(agentAddressFor(g)) != nil {
+				// Without an agent to keep it, the sign-in would be lost.
+				return errNoAgent
+			}
+			s, prover, rt, err := signIn(cmd.Context(), g, signInOptions{
 				tenant: tenant, clientID: clientID, scheme: scheme, prompt: prompt,
-				store: store, apiScopes: apiScopes, browser: !noBrowser, out: cmd.ErrOrStderr(),
+				store: store, apiScopes: apiScopes, browser: !noBrowser, out: stderr,
 			})
 			if err != nil {
 				return err
 			}
 
-			if len(apiScopes) == 0 {
-				return nil
+			var tok *entra.APIToken
+			var tokErr error
+			if len(apiScopes) > 0 {
+				var newRT string
+				tok, newRT, tokErr = refreshWith(cmd.Context(), stderr, g, s, prover, rt, apiScopes, allowUnbound)
+				if newRT != "" {
+					rt = newRT
+				}
 			}
-			return requestAndPrint(cmd, g, s, prover, apiScopes, jsonOut, allowUnbound)
+			switch err := handToAgent(g, rt); {
+			case errors.Is(err, errNoAgent):
+				fmt.Fprintln(stderr, "No shoossh agent is running, so this sign-in isn't kept.")
+			case err != nil:
+				fmt.Fprintf(stderr, "Couldn't hand the sign-in to the shoossh agent: %v\n", err)
+			default:
+				fmt.Fprintln(stderr, "Handed the sign-in to the shoossh agent, which keeps it in memory only.")
+			}
+			if tokErr != nil {
+				return tokErr
+			}
+			if tok != nil {
+				return printToken(cmd, tok, apiScopes, jsonOut)
+			}
+			return nil
 		},
 	}
 	f := cmd.Flags()
@@ -167,6 +194,7 @@ With --api-scope, also runs step 2 and prints the API access token.`,
 	return cmd
 }
 
+// signInOptions configure signIn.
 type signInOptions struct {
 	tenant, clientID string
 	scheme           entra.Scheme
@@ -177,15 +205,16 @@ type signInOptions struct {
 	out              io.Writer // progress and warnings
 }
 
-// signIn runs step 1 in the browser and saves the session.
-func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Session, *dpop.Prover, error) {
+// signIn runs step 1 in the browser, saves the session's non-secret details,
+// and returns the refresh token, which the caller must not write to disk.
+func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Session, *dpop.Prover, string, error) {
 	key, created, note, err := keystore.OpenOrCreate(g.dir, o.store)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	prover, err := dpop.NewProver(key.Signer)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	if note != "" {
 		fmt.Fprintf(o.out, "Key: %s\n", note)
@@ -207,7 +236,7 @@ func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Sess
 	}
 	res, err := entra.Login(ctx, cfg, prover)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 
 	s := &session.Session{
@@ -217,7 +246,6 @@ func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Sess
 		Scheme:        string(o.scheme),
 		TokenEndpoint: res.TokenEndpoint,
 		KeyThumbprint: prover.Thumbprint(),
-		RefreshToken:  res.RefreshToken,
 		IDToken:       res.IDToken,
 		APIScopes:     o.apiScopes,
 		SignedInAt:    time.Now().UTC(),
@@ -228,14 +256,14 @@ func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Sess
 		s.Username = c.PreferredUsername
 	}
 	if err := s.Save(g.sessionPath()); err != nil {
-		return nil, nil, fmt.Errorf("save session: %w", err)
+		return nil, nil, "", fmt.Errorf("save session: %w", err)
 	}
 	fmt.Fprintf(o.out, "Signed in as %s\n", displayName(s))
 	if !res.PoPHonoured {
 		fmt.Fprintf(o.out, "Warning: Entra answered the sign-in with token_type %q, so it isn't honouring the %s scheme for this app.\n",
 			res.LoginTokenType, o.scheme)
 	}
-	return s, prover, nil
+	return s, prover, res.RefreshToken, nil
 }
 
 func newTokenCmd(g *globalFlags) *cobra.Command {
@@ -246,15 +274,15 @@ func newTokenCmd(g *globalFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Get a proof-of-possession access token for an API (step 2)",
-		Long: `Use the saved refresh token to get an access token for an API that the app
-registration has permission to call, bound to the shoossh key. Prints the
-access token on stdout.`,
+		Long: `Ask the running shoossh agent, which holds the refresh token in memory, for
+an access token for an API that the app registration has permission to call,
+bound to the shoossh key. Prints the access token on stdout.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			s, _, prover, err := loadSignedIn(g)
+			tok, err := tokenFromAgent(g, apiScopes, allowUnbound)
 			if err != nil {
 				return err
 			}
-			return requestAndPrint(cmd, g, s, prover, apiScopes, jsonOut, allowUnbound)
+			return printToken(cmd, tok, apiScopes, jsonOut)
 		},
 	}
 	addTokenFlags(cmd.Flags(), &apiScopes, &jsonOut, &allowUnbound)
@@ -295,61 +323,20 @@ func loadSignedIn(g *globalFlags) (*session.Session, crypto.Signer, *dpop.Prover
 	return s, key, prover, nil
 }
 
-// fetchToken gets a bound API access token with the saved refresh token, and
-// saves the rotated refresh token. Scopes default to those saved at sign-in.
-func fetchToken(ctx context.Context, stderr io.Writer, g *globalFlags, s *session.Session, prover *dpop.Prover, scopes []string, allowUnbound bool) (*entra.APIToken, error) {
-	if len(scopes) == 0 {
-		scopes = s.APIScopes
-	}
-	if len(scopes) == 0 {
-		return nil, errors.New("--api-scope is required, for example api://<api-app-id>/ssh.login")
-	}
-	scheme, err := entra.ParseScheme(s.Scheme)
-	if err != nil {
-		return nil, err
-	}
-	cfg := entra.Config{TenantID: s.TenantID, ClientID: s.ClientID, Scheme: scheme, Issuer: s.Issuer}
-	tok, err := entra.RequestAPIToken(ctx, cfg, prover, s.TokenEndpoint, s.RefreshToken, scopes)
-
-	if tok != nil {
-		// Keep the rotated refresh token and the scopes, even if the access
-		// token is rejected below.
-		if tok.RefreshToken != "" {
-			s.RefreshToken = tok.RefreshToken
-		}
-		s.APIScopes = scopes
-		if saveErr := s.Save(g.sessionPath()); saveErr != nil {
-			return nil, fmt.Errorf("save rotated refresh token: %w", saveErr)
-		}
-	}
-	var notBound *entra.ErrNotBound
-	switch {
-	case errors.As(err, &notBound):
-		if !allowUnbound {
-			return nil, fmt.Errorf("%w\nCheck that the tenant supports %s for this app, or try --scheme %s. Use --allow-unbound to see the token anyway", err, scheme, otherScheme(scheme))
-		}
-		fmt.Fprintf(stderr, "Warning: %v\n", err)
-	case err != nil:
-		return nil, err
-	}
-	return tok, nil
-}
-
-func requestAndPrint(cmd *cobra.Command, g *globalFlags, s *session.Session, prover *dpop.Prover, scopes []string, jsonOut, allowUnbound bool) error {
-	tok, err := fetchToken(cmd.Context(), cmd.ErrOrStderr(), g, s, prover, scopes, allowUnbound)
-	if err != nil {
-		return err
-	}
-
+func printToken(cmd *cobra.Command, tok *entra.APIToken, scopes []string, jsonOut bool) error {
 	out := cmd.OutOrStdout()
 	if jsonOut {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(tok)
 	}
+	scope := tok.Scope
+	if len(scopes) > 0 {
+		scope = strings.Join(scopes, " ")
+	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "Got a %s access token for %s, expires %s\n",
-		tok.TokenType, strings.Join(s.APIScopes, " "), tok.ExpiresAt.Local().Format(time.RFC1123))
-	_, err = fmt.Fprintln(out, tok.AccessToken)
+		tok.TokenType, scope, tok.ExpiresAt.Local().Format(time.RFC1123))
+	_, err := fmt.Fprintln(out, tok.AccessToken)
 	return err
 }
 
@@ -371,7 +358,7 @@ func newStatusCmd(g *globalFlags) *cobra.Command {
 			fmt.Fprintf(out, "Client ID:      %s\n", s.ClientID)
 			fmt.Fprintf(out, "PoP scheme:     %s\n", s.Scheme)
 			fmt.Fprintf(out, "Key thumbprint: %s\n", s.KeyThumbprint)
-			fmt.Fprintf(out, "Refresh token:  %s\n", session.Describe(s.Protection))
+			fmt.Fprintln(out, "Refresh token:  kept only in the running agent's memory")
 			fmt.Fprintf(out, "Signed in at:   %s\n", s.SignedInAt.Local().Format(time.RFC1123))
 			if key, err := keystore.Open(g.dir); err != nil {
 				fmt.Fprintf(out, "Key:            unavailable (%v)\n", err)

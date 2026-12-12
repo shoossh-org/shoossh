@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -113,5 +114,27 @@ func TestRefusesOtherKeysAndChanges(t *testing.T) {
 
 	if err := a.SetCertificate(newCert(t, other, time.Hour)); err == nil {
 		t.Error("accepted a certificate for a different key")
+	}
+}
+
+// Extensions registered by shoossh are answered over the agent protocol;
+// others are reported as unsupported.
+func TestExtensions(t *testing.T) {
+	a, err := New(newKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.HandleExtension("echo@shoossh.org", func(c []byte) ([]byte, error) { return append([]byte("got:"), c...), nil })
+	a.HandleExtension("fail@shoossh.org", func([]byte) ([]byte, error) { return nil, errors.New("no") })
+	c := client(t, a)
+	reply, err := c.Extension("echo@shoossh.org", []byte("hi"))
+	if err != nil || string(reply) != "\x06got:hi" {
+		t.Errorf("echo: %q, %v", reply, err)
+	}
+	if _, err := c.Extension("fail@shoossh.org", nil); err == nil {
+		t.Error("a failing extension reported success")
+	}
+	if _, err := c.Extension("other@example.com", nil); !errors.Is(err, sshagent.ErrExtensionUnsupported) {
+		t.Errorf("unknown extension: %v", err)
 	}
 }

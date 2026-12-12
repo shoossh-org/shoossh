@@ -29,8 +29,9 @@ func newSSHCertCmd(g *globalFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ssh-cert",
 		Short: "Write an SSH certificate carrying a fresh PoP access token",
-		Long: `Get a fresh proof-of-possession access token for the API and put it in an
-SSH user certificate for the shoossh key. The certificate is signed by that
+		Long: `Ask the running shoossh agent, which holds the refresh token, for a fresh
+proof-of-possession access token for the API, and put it in an SSH user
+certificate for the shoossh key. The certificate is signed by that
 key and expires when the token does.
 
 Writes three files: the private key (<out>), the public key (<out>.pub) and
@@ -40,7 +41,7 @@ the certificate (<out>-cert.pub). ssh picks up the certificate automatically:
 
 Run it again for a new certificate when the token expires.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			s, key, prover, err := loadSignedIn(g)
+			s, key, _, err := loadSignedIn(g)
 			if err != nil {
 				return err
 			}
@@ -51,7 +52,7 @@ Run it again for a new certificate when the token expires.`,
 			if err != nil {
 				return err
 			}
-			tok, err := fetchToken(cmd.Context(), cmd.ErrOrStderr(), g, s, prover, apiScopes, false)
+			tok, err := tokenFromAgent(g, apiScopes, false)
 			if err != nil {
 				return err
 			}

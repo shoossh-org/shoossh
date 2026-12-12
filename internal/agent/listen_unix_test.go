@@ -58,3 +58,34 @@ func TestUnixSocket(t *testing.T) {
 	}
 	l2.Close()
 }
+
+func TestCallExtension(t *testing.T) {
+	a, err := New(newKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.HandleExtension("echo@shoossh.org", func(c []byte) ([]byte, error) { return append([]byte("got:"), c...), nil })
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	addr := filepath.Join(dir, "agent.sock")
+	l, err := Listen(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer conn.Close(); _ = sshagent.ServeAgent(a, conn) }()
+		}
+	}()
+	reply, err := CallExtension(addr, "echo@shoossh.org", []byte("hi"))
+	if err != nil || string(reply) != "got:hi" {
+		t.Errorf("CallExtension = %q, %v", reply, err)
+	}
+}

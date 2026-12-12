@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/openpubkey/openpubkey/providers"
 	"github.com/shoossh-org/shoossh/internal/dpop"
 	"github.com/zitadel/oidc/v3/pkg/client/rp"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
@@ -53,15 +52,15 @@ type LoginResult struct {
 // a refresh token. Every token request proves possession of prover's key.
 func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, error) {
 	scheme := cfg.scheme()
-	redirectURIs := cfg.RedirectURIs
-	if len(redirectURIs) == 0 {
-		redirectURIs = DefaultRedirectURIs
-	}
-	redirectURI, ln, err := providers.FindAvailablePort(redirectURIs)
+	redirectURI, listeners, err := listenLoopback(cfg.RedirectURIs)
 	if err != nil {
 		return nil, err
 	}
-	defer ln.Close()
+	defer func() {
+		for _, ln := range listeners {
+			ln.Close()
+		}
+	}()
 
 	transport := &dpop.Transport{Base: cfg.baseTransport(), Prover: prover}
 	httpClient := transport.Client()
@@ -115,7 +114,9 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 	authOpts := []rp.AuthURLOpt{
 		rp.WithCodeChallenge(oauth2.S256ChallengeFromVerifier(verifier)),
 		rp.AuthURLOpt(rp.WithURLParam("nonce", nonce)),
-		rp.WithPrompt(promptOrDefault(cfg.Prompt)),
+	}
+	if p := prompts(cfg.Prompt); len(p) > 0 {
+		authOpts = append(authOpts, rp.WithPrompt(p...))
 	}
 	exchangeOpts := []rp.CodeExchangeOpt{rp.WithCodeVerifier(verifier)}
 	switch scheme {
@@ -174,11 +175,13 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 	})
 
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			sendErr(fmt.Errorf("callback server: %w", err))
-		}
-	}()
+	for _, ln := range listeners {
+		go func() {
+			if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				sendErr(fmt.Errorf("callback server: %w", err))
+			}
+		}()
+	}
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -225,11 +228,18 @@ func shrParams(thumbprint string) []rp.URLParamOpt {
 	}
 }
 
-func promptOrDefault(p string) string {
-	if p == "" {
-		return "select_account"
+// PromptAuto sends no prompt parameter, so Entra can sign the user in
+// silently with the browser's existing session (single sign-on).
+const PromptAuto = "auto"
+
+func prompts(p string) []string {
+	switch p {
+	case "":
+		return []string{"select_account"}
+	case PromptAuto:
+		return nil
 	}
-	return p
+	return []string{p}
 }
 
 // firstLine trims the trace and correlation IDs Entra appends to

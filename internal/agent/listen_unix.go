@@ -48,9 +48,12 @@ func Listen(address string) (net.Listener, error) {
 
 // Ping reports whether an agent is answering at address.
 func Ping(address string) error {
-	c, err := net.DialTimeout("unix", address, time.Second)
+	c, err := Dial(address)
 	if err != nil {
 		return err
 	}
 	return c.Close()
 }
+
+// Dial connects to the agent at address.
+func Dial(address string) (net.Conn, error) { return net.DialTimeout("unix", address, time.Second) }
