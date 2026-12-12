@@ -72,9 +72,27 @@ Description: App role needed for privileged accounts (optional):
  If set, logging in to a privileged account needs the token to hold one
  of these app roles, assigned per person in Entra (and time-limited with
  PIM, if you use it). Privileged means root or any uid 0 account, a system
- account (uid below UID_MIN in /etc/login.defs), or a member of sudo,
- wheel, admin, adm, docker, lxd, libvirt, disk, shadow or staff. For
- example SSH.Privileged. Leave this empty for no extra check.
+ account (uid below UID_MIN in /etc/login.defs), or a member of a group
+ that gives root without a password: docker, lxd, libvirt, disk, shadow
+ or staff. Members of sudo aren't counted: what an account may do once
+ logged in is for sudo's own settings. Add 'privileged_group' lines to
+ verifier.conf to change the list. For example SSH.Privileged. Leave this empty for no extra
+ check.
+
+Template: shoossh-verifier/privileged_switch
+Type: boolean
+Default: false
+Description: Allow privileged accounts only while privileged access is on?
+ If you choose yes, logging in to a privileged account also needs the
+ person to have switched on privileged access in shoossh, for a while,
+ from the tray's Privileged access menu or with 'shoossh privileged 1h'.
+ Day to day their logins can't reach root or sudo accounts, so a mistake
+ or a script running as them can't either.
+ .
+ shoossh offers the switch only to people whose token holds the
+ privileged role (SSH.Privileged by default), so use it together with the
+ app role above. It is the person's own choice, made on their computer:
+ it narrows their access and never widens it.
 
 Template: shoossh-verifier/configure_sshd
 Type: boolean

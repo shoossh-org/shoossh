@@ -44,6 +44,9 @@ alice@example.com
 oid:`+userOID+`
 `+tenant+`:`+userOID+`
 `+tenant+`:`+userOID+` not-a-upn
+privilege="required" `+tenant+`:`+userOID+` bob@example.com
+privilege="sometimes" `+tenant+`:`+userOID+` secret-typo@example.com
+privilege="required"
 `)
 	rules, warnings, err := ReadAuthorizedIdentities(h, os.Getuid(), rel)
 	if err != nil {
@@ -51,18 +54,20 @@ oid:`+userOID+`
 	}
 	file := filepath.Join(h, rel)
 	want := []Rule{
-		{Identity{tenant, userOID}, "David.Cureton@example.com", file + ":2"},
-		{Identity{tenant, "0a1b2c3d-0000-4000-8000-000000000123"}, "alice@example.com", file + ":3"},
+		{Identity: Identity{tenant, userOID}, UPN: "David.Cureton@example.com", Source: file + ":2"},
+		{Identity: Identity{tenant, "0a1b2c3d-0000-4000-8000-000000000123"}, UPN: "alice@example.com", Source: file + ":3"},
+		{Options: Options{PrivilegeRequired: true}, Identity: Identity{tenant, userOID}, UPN: "bob@example.com", Source: file + ":9"},
 	}
-	if len(rules) != 2 || rules[0] != want[0] || rules[1] != want[1] {
+	if len(rules) != 3 || rules[0] != want[0] || rules[1] != want[1] || rules[2] != want[2] {
 		t.Errorf("rules = %+v", rules)
 	}
-	if len(warnings) != 4 || !strings.HasSuffix(warnings[0], ":5 is not <tenant-id>:<object-id> <upn>; skipped") ||
+	if len(warnings) != 6 || !strings.Contains(warnings[4], ":10 has an option shoossh doesn't know") ||
+		!strings.HasSuffix(warnings[5], ":11 has options but no identity; skipped") || !strings.HasSuffix(warnings[0], ":5 is not <tenant-id>:<object-id> <upn>; skipped") ||
 		!strings.HasSuffix(warnings[2], ":7 needs the user's UPN after the identity; skipped") {
 		t.Errorf("warnings = %q", warnings)
 	}
 	for _, w := range warnings {
-		if strings.Contains(w, "alice") || strings.Contains(w, "oid:") || strings.Contains(w, "not-a-upn") {
+		if strings.Contains(w, "alice") || strings.Contains(w, "oid:") || strings.Contains(w, "not-a-upn") || strings.Contains(w, "sometimes") {
 			t.Errorf("a warning shows the file's contents: %q", w)
 		}
 	}
@@ -151,5 +156,26 @@ func TestGroupsAndUIDMin(t *testing.T) {
 	}
 	if _, ok := UIDMin(filepath.Join(t.TempDir(), "missing")); ok {
 		t.Error("UIDMin of a missing file")
+	}
+}
+
+func TestParseOptions(t *testing.T) {
+	for in, want := range map[string]bool{
+		`privilege="required"`:                      true,
+		`privilege="required",privilege="required"`: true,
+	} {
+		o, err := ParseOptions(in)
+		if err != nil || o.PrivilegeRequired != want || o.String() != `privilege="required"` {
+			t.Errorf("%s: %+v, %v", in, o, err)
+		}
+	}
+	for _, bad := range []string{`privilege=required`, `privilege="optional"`, `privileged="required"`,
+		`privilege="required",`, `privilege="req"uired"`, `=`, `privilege=""`} {
+		if _, err := ParseOptions(bad); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	if (Options{}).String() != "" {
+		t.Error("no options should write nothing")
 	}
 }

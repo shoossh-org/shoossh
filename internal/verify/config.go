@@ -22,13 +22,14 @@ const DefaultConfigPath = "/etc/shoossh/verifier.conf"
 //	audience  <API Application ID URI or application ID>   (repeatable)
 //	client    <client application ID>                      (optional, repeatable)
 //	scope     ssh.login                                    (default ssh.login)
-//	allow     <unix-user> <tenant-id>:<object-id> <upn>    (repeatable)
+//	allow     <unix-user> [options] <tenant-id>:<object-id> <upn>  (repeatable)
 //	authorized_identities yes                              (default; or no)
 //	identities_helper /usr/libexec/shoossh/read-identities (default)
 //	require_role <app role>                                (optional, repeatable)
 //	upn_change_role <app role>                             (optional, repeatable)
 //	login_group <group>                                    (optional, repeatable)
 //	privileged_role <app role>                             (optional, repeatable)
+//	privileged_principal shoossh-privileged                (optional)
 //	privileged_group <group>                               (optional, repeatable)
 //	privileged_user <unix-user>                            (optional, repeatable)
 //	privileged_uid_below <uid>                             (default UID_MIN, or 1000)
@@ -66,8 +67,9 @@ const DefaultConfigPath = "/etc/shoossh/verifier.conf"
 // assigned per person in Entra, so it can be time-limited with PIM and
 // withdrawn centrally. Privileged means uid 0, a system account (uid below
 // privileged_uid_below, by default UID_MIN from /etc/login.defs), a member
-// of a privileged_group (by default sudo, wheel, docker and the other
-// groups in DefaultPrivilegedGroups), or a privileged_user.
+// of a privileged_group (by default docker, shadow and the other groups in
+// DefaultPrivilegedGroups, which give root without a password), or a
+// privileged_user.
 //
 // With require_role, a token must also hold at least one of the listed app
 // roles (from the roles claim, matched exactly) to log in at all: a gate on
@@ -97,6 +99,10 @@ type Config struct {
 	LoginGroups []string
 	// PrivilegedRoles: if set, privileged accounts need one of these roles.
 	PrivilegedRoles []string
+	// PrivilegedPrincipal: if set, privileged accounts also need the
+	// certificate to list it, which the client does only while the user has
+	// switched on privileged access.
+	PrivilegedPrincipal string
 	// PrivilegedGroups replaces DefaultPrivilegedGroups if set.
 	PrivilegedGroups []string
 	PrivilegedUsers  []string
@@ -112,6 +118,7 @@ type Config struct {
 // Rule allows an identity to log in as a Unix user.
 type Rule struct {
 	Principal string
+	Options   authid.Options
 	Identity  Identity
 	UPN       string
 	Line      int // in the configuration file
@@ -153,10 +160,13 @@ func ParseConfig(r io.Reader) (*Config, error) {
 		want := 2
 		if f[0] == "allow" {
 			want = 4
+			if len(f) > 2 && authid.IsOptions(f[2]) {
+				want = 5
+			}
 		}
 		if len(f) != want {
 			if f[0] == "allow" {
-				return nil, fmt.Errorf("line %d: allow takes <unix-user> <tenant-id>:<object-id> <upn>", n)
+				return nil, fmt.Errorf("line %d: allow takes <unix-user> [options] <tenant-id>:<object-id> <upn>", n)
 			}
 			return nil, fmt.Errorf("line %d: %q takes %d value(s)", n, f[0], want-1)
 		}
@@ -173,6 +183,15 @@ func ParseConfig(r io.Reader) (*Config, error) {
 			if !validPrincipal(f[1]) {
 				return nil, fmt.Errorf("line %d: %q is not a valid Unix user name", n, f[1])
 			}
+			var opts authid.Options
+			if len(f) == 5 {
+				o, err := authid.ParseOptions(f[2])
+				if err != nil {
+					return nil, fmt.Errorf("line %d: %v", n, err)
+				}
+				opts = o
+				f = append(f[:2], f[3:]...)
+			}
 			id, err := ParseIdentity(f[2])
 			if err != nil {
 				return nil, fmt.Errorf("line %d: %v. Grants name an Entra user by tenant ID and object ID; names and roles can't grant a login. 'shoossh status' shows yours", n, err)
@@ -180,7 +199,7 @@ func ParseConfig(r io.Reader) (*Config, error) {
 			if !authid.ValidUPN(f[3]) {
 				return nil, fmt.Errorf("line %d: %q is not a UPN, such as alice@example.com", n, f[3])
 			}
-			c.Allow = append(c.Allow, Rule{Principal: f[1], Identity: id, UPN: f[3], Line: n})
+			c.Allow = append(c.Allow, Rule{Principal: f[1], Options: opts, Identity: id, UPN: f[3], Line: n})
 		case "authorized_identities":
 			switch f[1] {
 			case "yes":
@@ -203,6 +222,11 @@ func ParseConfig(r io.Reader) (*Config, error) {
 			c.LoginGroups = append(c.LoginGroups, f[1])
 		case "privileged_role":
 			c.PrivilegedRoles = append(c.PrivilegedRoles, f[1])
+		case "privileged_principal":
+			if !validPrincipal(f[1]) {
+				return nil, fmt.Errorf("line %d: %q is not a valid principal name, such as shoossh-privileged", n, f[1])
+			}
+			c.PrivilegedPrincipal = f[1]
 		case "privileged_group":
 			c.PrivilegedGroups = append(c.PrivilegedGroups, f[1])
 		case "privileged_user":

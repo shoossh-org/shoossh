@@ -46,7 +46,16 @@ func userRules(ctx context.Context, cfg *verify.Config, user string) (rules []ve
 			// The helper is trusted to read, not to decide: check its
 			// output as strictly as the file itself.
 			for _, line := range nonEmptyLines(stdout.String()) {
-				// <tenant-id>:<object-id> <upn> <file>:<line>
+				// [options] <tenant-id>:<object-id> <upn> <file>:<line>
+				var opts authid.Options
+				if first, rest, _ := strings.Cut(line, " "); authid.IsOptions(first) {
+					var err error
+					if opts, err = authid.ParseOptions(first); err != nil {
+						notes = append(notes, "authorized_identities: unexpected helper output; ignored")
+						continue
+					}
+					line = rest
+				}
 				f := strings.SplitN(line, " ", 3)
 				if len(f) != 3 {
 					notes = append(notes, "authorized_identities: unexpected helper output; ignored")
@@ -57,7 +66,7 @@ func userRules(ctx context.Context, cfg *verify.Config, user string) (rules []ve
 					notes = append(notes, "authorized_identities: unexpected helper output; ignored")
 					continue
 				}
-				rules = append(rules, verify.UserRule{Identity: id, UPN: f[1], Source: f[2]})
+				rules = append(rules, verify.UserRule{Options: opts, Identity: id, UPN: f[1], Source: f[2]})
 			}
 			return rules, notes
 		case errors.As(err, &exit) && exit.ExitCode() == helperRefused:

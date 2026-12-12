@@ -65,7 +65,7 @@ These IDs identify your organisation and app; they aren't secrets. shoossh has n
 App roles let you control SSH access centrally, on top of each server's grants. Servers can require them:
 
 - a role for any login at all, such as `SSH.Prod` on production servers;
-- a role for privileged accounts, such as `SSH.Privileged` for root and members of `sudo`;
+- a role for privileged accounts, such as `SSH.Privileged` for root and root-equivalent accounts;
 - a role that lets renamed people in while their grants are updated, such as `SSH.UPNChange`.
 
 To define one, go to **App roles → Create app role**: allowed member types *Users/Groups*, and a value such as `SSH.Prod`. Values are matched exactly, case included.

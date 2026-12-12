@@ -283,3 +283,37 @@ func TestSignedOut(t *testing.T) {
 		t.Error("didn't recover after signing in again")
 	}
 }
+
+// While privileged access is on, the agent renews when it ends, even if the
+// token lasts longer, so the certificate goes back to an ordinary one then.
+func TestRenewsWhenPrivilegedAccessEnds(t *testing.T) {
+	r, f, clock, statuses := setup(t, time.Hour)
+	until := clock.Add(10 * time.Minute)
+	r.Issue = func(ctx context.Context) (*Issued, error) {
+		iss, err := f.issue(ctx)
+		if err == nil {
+			iss.PrivilegedUntil, iss.Roles = until, []string{"SSH.Privileged"}
+		}
+		return iss, err
+	}
+	if next := r.Step(context.Background()); !next.Equal(until) {
+		t.Errorf("next renewal %s, want when privileged access ends, %s", next, until)
+	}
+	last := (*statuses)[len(*statuses)-1]
+	if !last.PrivilegedUntil.Equal(until) || len(last.Roles) != 1 {
+		t.Errorf("status: %+v", last)
+	}
+
+	// Privileged access ending after the usual renewal changes nothing.
+	r.Issue = func(ctx context.Context) (*Issued, error) {
+		iss, err := f.issue(ctx)
+		if err == nil {
+			iss.PrivilegedUntil = clock.Add(5 * time.Hour)
+		}
+		return iss, err
+	}
+	*clock = until
+	if next := r.Step(context.Background()); !next.Equal(clock.Add(45 * time.Minute)) {
+		t.Errorf("next renewal %s, want 15 minutes before the token expires", next)
+	}
+}

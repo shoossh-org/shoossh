@@ -57,15 +57,63 @@ func IsGUID(s string) bool {
 
 // Rule is a line of an authorized_identities file:
 //
-//	<tenant-id>:<object-id> <upn> [comment]
+//	[options] <tenant-id>:<object-id> <upn> [comment]
 //
 // The identity is the grant. The UPN is a second check: a login also needs
 // the token's UPN to match, so a renamed account stops working until its
 // grants are updated (or a configured app role relaxes the check).
 type Rule struct {
+	Options  Options
 	Identity Identity
 	UPN      string
 	Source   string // file:line, for the log
+}
+
+// Options are a grant's options, written before the identity as in
+// authorized_keys: name="value" pairs separated by commas, such as
+//
+//	privilege="required"
+//
+// Options only ever narrow a grant. An unknown one makes the line invalid,
+// so a typo or a newer option never leaves a grant wider than meant.
+type Options struct {
+	// PrivilegeRequired: privilege="required". The login counts as
+	// privileged whatever the account, so it needs privileged access
+	// switched on, and the host's privileged role if it sets one.
+	PrivilegeRequired bool
+}
+
+// IsOptions reports whether a grant line's first field is options rather
+// than an identity.
+func IsOptions(field string) bool { return strings.Contains(field, "=") }
+
+// ParseOptions parses a grant's options field.
+func ParseOptions(s string) (Options, error) {
+	var o Options
+	for _, opt := range strings.Split(s, ",") {
+		name, value, ok := strings.Cut(opt, "=")
+		if !ok || len(value) < 2 || value[0] != '"' || value[len(value)-1] != '"' || strings.Contains(value[1:len(value)-1], `"`) {
+			return Options{}, fmt.Errorf("%q isn't an option such as privilege=\"required\"", opt)
+		}
+		value = value[1 : len(value)-1]
+		switch {
+		case name == "privilege" && value == "required":
+			o.PrivilegeRequired = true
+		case name == "privilege":
+			return Options{}, fmt.Errorf("privilege=%q: the only value is \"required\"", value)
+		default:
+			return Options{}, fmt.Errorf("unknown option %q", name)
+		}
+	}
+	return o, nil
+}
+
+// String writes the options as they're written in a file, or "" for none.
+func (o Options) String() string {
+	if o.PrivilegeRequired {
+		return `privilege="required"`
+	}
+	return ""
 }
 
 // ValidUPN reports whether s looks like a user principal name: user@domain,

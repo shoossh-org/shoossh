@@ -39,7 +39,8 @@ sudo apt install ./shoossh_<version>_amd64.deb ./shoossh-verifier_<version>_all.
 | Required app roles | for example `SSH.Prod`: logins need one of these roles. Optional |
 | App role that relaxes the UPN check | for example `SSH.UPNChange`, for people who've been renamed. Optional |
 | Only allow logins to accounts in this group | for example `shoossh-users`, so each account is opted in. Optional |
-| App role needed for privileged accounts | for example `SSH.Privileged`, needed for root, system accounts and members of `sudo` and similar groups. Optional |
+| App role needed for privileged accounts | for example `SSH.Privileged`, needed for root, system accounts and members of groups that give root without a password, such as `docker`. Optional |
+| Allow privileged accounts only while privileged access is on? | **Yes** to make people with the role switch privileged access on in the tray, for a while, before logging in to those accounts. Default no |
 | Configure sshd to use the shoossh verifier? | **Yes**, unless you're trying it on a test port first (step 4) |
 | Keep accepting keys in authorized_keys? | **Yes** for now; see step 5 |
 
@@ -69,6 +70,7 @@ shoossh-verifier shoossh-verifier/clients string <application-id>
 shoossh-verifier shoossh-verifier/require_roles string SSH.Prod
 shoossh-verifier shoossh-verifier/login_groups string shoossh-users
 shoossh-verifier shoossh-verifier/privileged_roles string SSH.Privileged
+shoossh-verifier shoossh-verifier/privileged_switch boolean true
 shoossh-verifier shoossh-verifier/configure_sshd boolean true
 shoossh-verifier shoossh-verifier/authorized_keys boolean true
 ```
@@ -103,6 +105,18 @@ echo '<tenant-id>:<object-id> alice@example.com' >> /root/.shoossh/authorized_id
 ```
 
 The folder and the file must be owned by the account, or by root, and must not be writable by anyone else; otherwise they're ignored.
+
+**Requiring privileged access for a grant.** Put `privilege="required"` before the identity, in either place, and that person can use the grant only while they've switched on privileged access in shoossh, and hold the privileged role if the server sets one:
+
+```
+allow  deploy privilege="required" <tenant-id>:<object-id> bob@example.com
+```
+
+```
+privilege="required" <tenant-id>:<object-id> alice@example.com
+```
+
+It applies to that person on that account, whichever of their grants lets them in. Other people's grants aren't affected.
 
 If you set a login group, add each account to it as well, root included if root should be reachable:
 

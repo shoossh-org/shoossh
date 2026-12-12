@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/entra"
 	"github.com/shoossh-org/shoossh/internal/secret"
 	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"github.com/spf13/cobra"
@@ -85,6 +86,7 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	}
 	holder := &tokenHolder{g: g}
 	holder.serveExtensions(ctx, a)
+	priv := &privilege{}
 	address := o.address
 	if address == "" {
 		address = agent.DefaultAddress(g.dir)
@@ -125,7 +127,7 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	pid := os.Getpid()
 	last := agent.State("")
 	r := &agent.Renewer{
-		Issue:  issuer(holder),
+		Issue:  issuer(holder, priv, privilegedRole(), logger),
 		Agent:  a,
 		Margin: o.margin,
 		OnStatus: func(s agent.Status) {
@@ -140,8 +142,10 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 			}
 		},
 	}
+	servePrivileged(a, priv, r.Kick)
 	holder.onChange = r.Kick // a new sign-in: renew now
 	holder.onSignOut = func() {
+		priv.set(time.Time{})
 		a.ClearCertificate()
 		logger.Printf("signed out: refresh token and certificate forgotten")
 		r.Kick() // publish the new state now
@@ -192,20 +196,39 @@ func logStatus(logger *log.Logger, s agent.Status, last agent.State) {
 // issuer returns the agent's way of getting a new certificate, from the
 // refresh token it holds in memory. A new sign-in is handed over through
 // extRefreshToken and used at once.
-func issuer(h *tokenHolder) func(context.Context) (*agent.Issued, error) {
+//
+// While privileged access is switched on, and the token holds role, the
+// certificate also lists the privileged principal and expires when
+// privileged access ends, so it can't outlast it even if renewal stalls.
+func issuer(h *tokenHolder, p *privilege, role string, logger *log.Logger) func(context.Context) (*agent.Issued, error) {
 	return func(ctx context.Context) (*agent.Issued, error) {
 		tok, s, key, err := h.accessToken(ctx, nil, false)
 		if err != nil {
 			return nil, err
 		}
-		cert, err := sshcert.New(key, sshcert.Options{
+		roles := entra.Roles(tok.AccessToken)
+		opts := sshcert.Options{
 			AccessToken: tok.AccessToken,
 			KeyID:       certKeyID(s),
 			ValidBefore: tok.ExpiresAt,
-		})
+		}
+		until := p.active(time.Now())
+		if !until.IsZero() && !holdsRole(roles, role) {
+			logger.Printf("privileged access switched off: the token no longer has the %s role", role)
+			p.set(time.Time{})
+			until = time.Time{}
+		}
+		if !until.IsZero() {
+			opts.Privileged = true
+			if until.Before(opts.ValidBefore) {
+				opts.ValidBefore = until
+			}
+		}
+		cert, err := sshcert.New(key, opts)
 		if err != nil {
 			return nil, err
 		}
-		return &agent.Issued{Key: key, Cert: cert, Identity: certKeyID(s), Expires: tok.ExpiresAt}, nil
+		return &agent.Issued{Key: key, Cert: cert, Identity: certKeyID(s), Expires: tok.ExpiresAt,
+			Roles: roles, PrivilegedUntil: until}, nil
 	}
 }

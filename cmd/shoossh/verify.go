@@ -110,6 +110,9 @@ With --check-config, it only reads the configuration and reports any error.`,
 			if res.Privileged != "" {
 				privileged = fmt.Sprintf(" privileged=%q", res.Privileged)
 			}
+			if res.Elevated {
+				privileged += " elevated=yes"
+			}
 			logger.Printf("ALLOW %s tid=%s oid=%s upn=%s roles=%q rule=%q%s token_expires=%s",
 				who, res.Identity.Tenant, res.Identity.Object, res.Name,
 				strings.Join(res.Roles, " "), res.Rule, privileged, res.Expires.UTC().Format(time.RFC3339))
@@ -138,12 +141,16 @@ func printConfigSummary(out io.Writer, path string, c *verify.Config) {
 		fmt.Fprintln(out, "  allow:      none in this file")
 	}
 	for _, r := range c.Allow {
-		fmt.Fprintf(out, "  allow:      %s (%s) as %s\n", r.Identity, r.UPN, r.Principal)
+		extra := ""
+		if r.Options.PrivilegeRequired {
+			extra = ", only with privileged access switched on"
+		}
+		fmt.Fprintf(out, "  allow:      %s (%s) as %s%s\n", r.Identity, r.UPN, r.Principal, extra)
 	}
 	if len(c.LoginGroups) > 0 {
 		fmt.Fprintf(out, "  accounts:   only members of %s\n", strings.Join(c.LoginGroups, " or "))
 	}
-	if len(c.PrivilegedRoles) > 0 {
+	if len(c.PrivilegedRoles) > 0 || c.PrivilegedPrincipal != "" {
 		groups := c.PrivilegedGroups
 		if groups == nil {
 			groups = verify.DefaultPrivilegedGroups
@@ -155,8 +162,15 @@ func printConfigSummary(out io.Writer, path string, c *verify.Config) {
 		if uidMin == 0 {
 			uidMin = verify.DefaultUIDMin
 		}
-		fmt.Fprintf(out, "  privileged: need the role %s; privileged means uid 0, uid below %d, groups %s",
-			strings.Join(c.PrivilegedRoles, " or "), uidMin, strings.Join(groups, " "))
+		var needs []string
+		if len(c.PrivilegedRoles) > 0 {
+			needs = append(needs, "the role "+strings.Join(c.PrivilegedRoles, " or "))
+		}
+		if c.PrivilegedPrincipal != "" {
+			needs = append(needs, "privileged access switched on (principal "+c.PrivilegedPrincipal+")")
+		}
+		fmt.Fprintf(out, "  privileged: need %s; privileged means uid 0, uid below %d, groups %s",
+			strings.Join(needs, " and "), uidMin, strings.Join(groups, " "))
 		if len(c.PrivilegedUsers) > 0 {
 			fmt.Fprintf(out, ", or %s", strings.Join(c.PrivilegedUsers, " "))
 		}

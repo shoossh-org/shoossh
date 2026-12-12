@@ -83,6 +83,9 @@ type Result struct {
 	Note string
 	// Privileged says why the account counts as privileged, or "".
 	Privileged string
+	// Elevated: the certificate lists the host's privileged_principal,
+	// as it does while the user has switched on privileged access.
+	Elevated bool
 	// Roles are the token's app roles.
 	Roles []string
 }
@@ -177,11 +180,11 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 	if v.Lookup != nil {
 		v.UserRules, v.Account = v.Lookup(ctx, user)
 	}
-	rule, where, note, err := v.allowed(user, claims, name)
+	rule, where, note, opts, err := v.allowed(user, claims, name)
 	if err != nil {
 		return nil, err
 	}
-	privileged, err := v.checkAccount(user, identity, claims)
+	privileged, elevated, err := v.checkAccount(user, identity, claims, cert.ValidPrincipals, opts.PrivilegeRequired)
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +199,7 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 		Note:     note,
 		// Privileged says why the account counts as privileged, if it does.
 		Privileged: privileged,
+		Elevated:   elevated,
 		Roles:      claims.Roles,
 	}, nil
 }
@@ -254,6 +258,7 @@ func (v *Verifier) verifyToken(ctx context.Context, token string) (*Claims, erro
 
 // grant is an allow line or a line of the user's file, for matching.
 type grant struct {
+	opts   authid.Options
 	id     Identity
 	upn    string
 	source string // for the log
@@ -265,7 +270,7 @@ type grant struct {
 // authorized_identities file. The tenant ID and object ID must match, and
 // so must the UPN, unless the token holds an upn_change_role. note says
 // when a role let a mismatched UPN through.
-func (v *Verifier) allowed(user string, c *Claims, upn string) (rule, where, note string, err error) {
+func (v *Verifier) allowed(user string, c *Claims, upn string) (rule, where, note string, opts authid.Options, err error) {
 	id := identityOf(c)
 	var grants []grant
 	for _, r := range v.Config.Allow {
@@ -274,11 +279,22 @@ func (v *Verifier) allowed(user string, c *Claims, upn string) (rule, where, not
 			if where == "" {
 				where = "verifier.conf"
 			}
-			grants = append(grants, grant{r.Identity, r.UPN, "allow " + user + " " + r.Identity.String() + " " + r.UPN, fmt.Sprintf("%s:%d", where, r.Line)})
+			text := "allow " + user + " "
+			if o := r.Options.String(); o != "" {
+				text += o + " "
+			}
+			grants = append(grants, grant{r.Options, r.Identity, r.UPN, text + r.Identity.String() + " " + r.UPN, fmt.Sprintf("%s:%d", where, r.Line)})
 		}
 	}
 	for _, r := range v.UserRules {
-		grants = append(grants, grant{r.Identity, r.UPN, r.Source, r.Source})
+		grants = append(grants, grant{r.Options, r.Identity, r.UPN, r.Source, r.Source})
+	}
+	// An option on any of this identity's grants applies, whichever grant
+	// lets it in: another grant for the same person can't get round it.
+	for _, g := range grants {
+		if g.id == id && g.opts.PrivilegeRequired {
+			opts.PrivilegeRequired = true
+		}
 	}
 	var renamed *grant
 	for i, g := range grants {
@@ -286,7 +302,7 @@ func (v *Verifier) allowed(user string, c *Claims, upn string) (rule, where, not
 			continue
 		}
 		if upn != "" && strings.EqualFold(g.upn, upn) {
-			return g.source, g.where, "", nil
+			return g.source, g.where, "", opts, nil
 		}
 		if renamed == nil {
 			renamed = &grants[i]
@@ -297,20 +313,20 @@ func (v *Verifier) allowed(user string, c *Claims, upn string) (rule, where, not
 		shown += " (" + upn + ")"
 	}
 	if renamed == nil {
-		return "", "", "", fmt.Errorf("no grant lets %s log in as %s", shown, user)
+		return "", "", "", opts, fmt.Errorf("no grant lets %s log in as %s", shown, user)
 	}
 	got := upn
 	if got == "" {
 		got = "none"
 	}
 	if role, ok := heldRole(c, v.Config.UPNChangeRoles); ok {
-		return renamed.source, renamed.where, fmt.Sprintf("UPN %s doesn't match the grant's %s; allowed by the %s role", got, renamed.upn, role), nil
+		return renamed.source, renamed.where, fmt.Sprintf("UPN %s doesn't match the grant's %s; allowed by the %s role", got, renamed.upn, role), opts, nil
 	}
 	err = fmt.Errorf("%s matches %s, but the token's UPN is %s, not %s. Update the grant", shown, renamed.source, got, renamed.upn)
 	if len(v.Config.UPNChangeRoles) > 0 {
 		err = fmt.Errorf("%w, or assign the user the %s role in Entra meanwhile", err, strings.Join(v.Config.UPNChangeRoles, " or "))
 	}
-	return "", "", "", err
+	return "", "", "", opts, err
 }
 
 // heldRole returns the first of roles the token holds.

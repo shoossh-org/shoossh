@@ -8,7 +8,8 @@
 // separate program so that as little code as possible runs as root: it
 // takes only a user name, looks the user up, reads that one file with the
 // same checks as sshd's StrictModes, and prints each valid line as
-// <tenant-id>:<object-id> <upn> <file>:<line>. It never prints anything else from the file, so even a file
+// [options] <tenant-id>:<object-id> <upn> <file>:<line>, the options only if
+// the line has any, checked and rewritten. It never prints anything else from the file, so even a file
 // swapped for another can't leak that file's contents. It doesn't touch
 // tokens, keys or the network.
 //
@@ -38,6 +39,11 @@ func main() {
 		os.Exit(3)
 	}
 	for _, r := range rules {
+		// Options go first, so a verifier too old to know them can't read
+		// the line as an identity, and drops it rather than the option.
+		if o := r.Options.String(); o != "" {
+			fmt.Printf("%s ", o)
+		}
 		fmt.Printf("%s %s %s\n", r.Identity, r.UPN, r.Source)
 	}
 }

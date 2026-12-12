@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/shoossh-org/shoossh/internal/sshcert"
 )
 
 // Account is what the verifier knows about the Unix account being logged
@@ -14,12 +16,18 @@ type Account struct {
 	Groups []string // every group, primary included
 }
 
-// DefaultPrivilegedGroups are groups whose members can become root or read
-// what only root should: sudo and its equivalents, groups that grant root
-// through a daemon or device (docker, lxd, libvirt, disk), the password
-// hashes (shadow), every log (adm), and /usr/local, which root's PATH
-// searches first (staff, on Debian).
-var DefaultPrivilegedGroups = []string{"root", "sudo", "wheel", "admin", "adm", "docker", "lxd", "libvirt", "disk", "shadow", "staff"}
+// DefaultPrivilegedGroups are groups whose members can become root without
+// a password: through a daemon or device (docker, lxd, libvirt, disk), the
+// password hashes (shadow), or /usr/local, which root's PATH searches first
+// (staff, on Debian).
+//
+// shoossh decides who may log in to which account; what an account may do
+// afterwards is for sudoers and the like. So sudo, wheel and admin aren't
+// in it, nor adm, which reads logs: counting them would make admins switch
+// on privileged access just to use their own accounts. A host can still
+// list them with privileged_group, or NOPASSWD accounts with
+// privileged_user.
+var DefaultPrivilegedGroups = []string{"root", "docker", "lxd", "libvirt", "disk", "shadow", "staff"}
 
 // DefaultUIDMin is the first ordinary user's uid where /etc/login.defs
 // doesn't say.
@@ -27,7 +35,7 @@ const DefaultUIDMin = 1000
 
 // NeedsAccount reports whether a login needs the account looked up.
 func (c *Config) NeedsAccount() bool {
-	return len(c.LoginGroups) > 0 || len(c.PrivilegedRoles) > 0
+	return len(c.LoginGroups) > 0 || len(c.PrivilegedRoles) > 0 || c.PrivilegedPrincipal != ""
 }
 
 // privileged says why an account is privileged, or "" if it isn't: uid 0,
@@ -60,24 +68,45 @@ func (c *Config) privileged(a *Account) string {
 
 // checkAccount applies the host's restrictions on which accounts shoossh
 // may log in to: login_group, and privileged_role for privileged accounts.
-func (v *Verifier) checkAccount(user, identity string, c *Claims) (privileged string, err error) {
+//
+// grantRequires is a grant's privilege="required": the login then counts as
+// privileged whatever the account. It needs privileged access switched on
+// even where the host doesn't set privileged_principal, so the option
+// never quietly does nothing.
+func (v *Verifier) checkAccount(user, identity string, c *Claims, principals []string, grantRequires bool) (privileged string, elevated bool, err error) {
 	cfg := v.Config
-	if !cfg.NeedsAccount() {
-		return "", nil
+	if cfg.NeedsAccount() {
+		a := v.Account
+		if a == nil || a.Name != user {
+			return "", false, fmt.Errorf("couldn't look up the account %s, which this host's login restrictions need", user)
+		}
+		if len(cfg.LoginGroups) > 0 && !slices.ContainsFunc(a.Groups, func(g string) bool { return slices.Contains(cfg.LoginGroups, g) }) {
+			return "", false, fmt.Errorf("%s isn't in the group %s, so shoossh may not log in to it", user, strings.Join(cfg.LoginGroups, " or "))
+		}
+		privileged = cfg.privileged(a)
 	}
-	a := v.Account
-	if a == nil || a.Name != user {
-		return "", fmt.Errorf("couldn't look up the account %s, which this host's login restrictions need", user)
+	principal := cfg.PrivilegedPrincipal
+	if grantRequires {
+		if privileged == "" {
+			privileged = "the grant requires privileged access"
+		}
+		if principal == "" {
+			principal = sshcert.PrivilegedPrincipal
+		}
 	}
-	if len(cfg.LoginGroups) > 0 && !slices.ContainsFunc(a.Groups, func(g string) bool { return slices.Contains(cfg.LoginGroups, g) }) {
-		return "", fmt.Errorf("%s isn't in the group %s, so shoossh may not log in to it", user, strings.Join(cfg.LoginGroups, " or "))
+	elevated = principal != "" && slices.Contains(principals, principal)
+	if privileged == "" {
+		return "", elevated, nil
 	}
-	privileged = cfg.privileged(a)
-	if privileged != "" && len(cfg.PrivilegedRoles) > 0 {
+	if principal != "" && !elevated {
+		return "", false, fmt.Errorf("%s is a privileged account (%s); %s hasn't switched on privileged access in shoossh (the certificate doesn't list %s)",
+			user, privileged, identity, principal)
+	}
+	if len(cfg.PrivilegedRoles) > 0 {
 		if _, ok := heldRole(c, cfg.PrivilegedRoles); !ok {
-			return "", fmt.Errorf("%s is a privileged account (%s); logging in to it needs the %s role, which %s doesn't hold (token roles: %s)",
+			return "", false, fmt.Errorf("%s is a privileged account (%s); logging in to it needs the %s role, which %s doesn't hold (token roles: %s)",
 				user, privileged, strings.Join(cfg.PrivilegedRoles, " or "), identity, describeRoles(c.Roles))
 		}
 	}
-	return privileged, nil
+	return privileged, elevated, nil
 }

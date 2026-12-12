@@ -88,3 +88,19 @@ func TestUserRulesOff(t *testing.T) {
 		t.Errorf("off: %v %v", rules, notes)
 	}
 }
+
+// The helper passes a grant's options before its identity; bad options drop
+// the line, never the option alone.
+func TestUserRulesOptionsFromHelper(t *testing.T) {
+	cfg := fakeSudo(t, `echo 'privilege="required" `+tid+`:`+oid+` alice@example.com /x:1'
+echo 'privilege="sometimes" `+tid+`:`+oid+` bob@example.com /x:2'
+echo 'privilege="required"'
+`)
+	rules, notes := userRules(context.Background(), cfg, "alice")
+	if len(rules) != 1 || !rules[0].Options.PrivilegeRequired || rules[0].UPN != "alice@example.com" || rules[0].Source != "/x:1" {
+		t.Errorf("rules = %+v", rules)
+	}
+	if len(notes) != 2 {
+		t.Errorf("notes = %q", notes)
+	}
+}

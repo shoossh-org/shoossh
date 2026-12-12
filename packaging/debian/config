@@ -22,9 +22,14 @@ if [ -r "$CONF" ]; then
 	db_set shoossh-verifier/upn_change_roles "$(directive upn_change_role)"
 	db_set shoossh-verifier/login_groups "$(directive login_group)"
 	db_set shoossh-verifier/privileged_roles "$(directive privileged_role)"
+	if [ -n "$(directive privileged_principal)" ]; then
+		db_set shoossh-verifier/privileged_switch true
+	else
+		db_set shoossh-verifier/privileged_switch false
+	fi
 	# Grants aren't asked about, but the file is rewritten from the
 	# answers, so carry every allow line over as it is, old formats
-	# included: an invalid one then fails the check in postinst, which
+	# included (postinst keeps grants with options, which have 5 fields): an invalid one then fails the check in postinst, which
 	# leaves the file alone, instead of being dropped silently.
 	db_set shoossh-verifier/allow "$(awk '{ sub(/#.*/, "") } $1 == "allow" && NF == 4 { print $2 "=" $3 ":" $4 } $1 == "allow" && NF == 3 { print $2 "=" $3 }' "$CONF" | paste -sd ',' - | sed 's/,/, /g')"
 fi
@@ -64,7 +69,7 @@ ask() {
 }
 
 STATE=1
-while [ "$STATE" -ge 1 ] && [ "$STATE" -le 9 ]; do
+while [ "$STATE" -ge 1 ] && [ "$STATE" -le 10 ]; do
 	case "$STATE" in
 	1) ask high shoossh-verifier/tenant ;;
 	2) ask high shoossh-verifier/audiences ;;
@@ -73,8 +78,9 @@ while [ "$STATE" -ge 1 ] && [ "$STATE" -le 9 ]; do
 	5) ask medium shoossh-verifier/upn_change_roles ;;
 	6) ask medium shoossh-verifier/login_groups ;;
 	7) ask medium shoossh-verifier/privileged_roles ;;
-	8) ask medium shoossh-verifier/configure_sshd ;;
-	9)
+	8) ask medium shoossh-verifier/privileged_switch ;;
+	9) ask medium shoossh-verifier/configure_sshd ;;
+	10)
 		# Only matters when this package configures sshd.
 		db_get shoossh-verifier/configure_sshd
 		if [ "$RET" != true ]; then

@@ -24,7 +24,15 @@ type Issued struct {
 	Key      crypto.Signer
 	Cert     *ssh.Certificate
 	Identity string
-	Expires  time.Time
+	// Expires is when the access token expires, which renewal is timed
+	// from.
+	Expires time.Time
+	// Roles are the access token's app roles, for the status.
+	Roles []string
+	// PrivilegedUntil is set when the certificate lists the privileged
+	// principal: it expires then, and the agent renews at that time to go
+	// back to an ordinary certificate.
+	PrivilegedUntil time.Time
 }
 
 // State is the agent's renewal state, as shown to the user.
@@ -52,8 +60,12 @@ type Status struct {
 	NextAttempt time.Time `json:"next_attempt,omitzero"`
 	LastError   string    `json:"last_error,omitempty"`
 	Socket      string    `json:"socket,omitempty"`
-	PID         int       `json:"pid"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	// Roles are the current access token's app roles.
+	Roles []string `json:"roles,omitempty"`
+	// PrivilegedUntil is set while privileged access is switched on.
+	PrivilegedUntil time.Time `json:"privileged_until,omitzero"`
+	PID             int       `json:"pid"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 const (
@@ -156,10 +168,15 @@ func (r *Renewer) Step(ctx context.Context) time.Time {
 		}
 		r.backoff = 0
 		r.next = renewAt(now, issued.Expires, r.margin())
+		if u := issued.PrivilegedUntil; !u.IsZero() && u.Before(r.next) {
+			r.next = u // back to an ordinary certificate then
+		}
 		r.status = Status{
-			State:       StateOK,
-			Identity:    issued.Identity,
-			CertExpires: issued.Expires,
+			State:           StateOK,
+			Identity:        issued.Identity,
+			CertExpires:     issued.Expires,
+			Roles:           issued.Roles,
+			PrivilegedUntil: issued.PrivilegedUntil,
 		}
 	case errors.Is(err, ErrSignedOut):
 		// Also here, not only when signing out: a renewal that was under

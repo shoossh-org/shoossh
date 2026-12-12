@@ -96,14 +96,21 @@ type trayApp struct {
 	wg     sync.WaitGroup
 
 	headline, detail, note *systray.MenuItem
-	signOut, settingsItem  *systray.MenuItem
-	settings               *settingsPage
+	// privLine is the status line shown while privileged access is on.
+	privLine              *systray.MenuItem
+	privDotSet            bool
+	signOut, settingsItem *systray.MenuItem
+	settings              *settingsPage
 	// headlineDot and detailDot are the dots shown, set only on a change:
 	// on Windows each SetIcon writes a file and rebuilds the item.
 	headlineDot, detailDot tray.Dot
 	dotsSet                bool
 	signIn, renew          *systray.MenuItem
 	changed                chan struct{}
+	// priv is the Privileged access submenu, shown only to tokens with the
+	// privileged role: privFor switches it on for privDurations[i].
+	priv, privOff *systray.MenuItem
+	privFor       []*systray.MenuItem
 
 	mu          sync.Mutex
 	renewer     *agent.Renewer // set while this process runs the agent
@@ -124,6 +131,8 @@ func (t *trayApp) onReady() {
 	// drops a click no one is waiting for).
 	t.headline = systray.AddMenuItem("shoossh", "")
 	t.detail = systray.AddMenuItem("", "")
+	t.privLine = systray.AddMenuItem("", "")
+	t.privLine.Hide()
 	t.note = systray.AddMenuItem("", "")
 	t.note.Disable()
 	t.note.Hide()
@@ -132,6 +141,18 @@ func (t *trayApp) onReady() {
 	t.signOut = systray.AddMenuItem("Sign out", "Forget the sign-in: SSH logins need a new sign-in")
 	t.settingsItem = systray.AddMenuItem("Settings…", "Tenant, app and API scope")
 	t.renew = systray.AddMenuItem("Renew now", "Get a new certificate now")
+	t.priv = systray.AddMenuItem("Privileged access", "Let SSH logins use privileged accounts, such as root, for a while")
+	for _, d := range privDurations {
+		t.privFor = append(t.privFor, t.priv.AddSubMenuItem("For "+d.label, "Switch privileged access on for "+d.label))
+	}
+	t.privOff = t.priv.AddSubMenuItem("Switch off", "Switch privileged access off now")
+	t.priv.Hide()
+	t.privOff.Hide()
+	privClicked := make(chan time.Duration, 1)
+	for i, item := range t.privFor {
+		go forwardClicks(t.ctx, item.ClickedCh, privClicked, privDurations[i].d)
+	}
+	go forwardClicks(t.ctx, t.privOff.ClickedCh, privClicked, 0)
 	systray.AddSeparator()
 	openLog := systray.AddMenuItem("Open log", "Open tray.log")
 	quit := systray.AddMenuItem("Quit", "Stop the tray and its agent")
@@ -162,6 +183,14 @@ func (t *trayApp) onReady() {
 					t.logger.Printf("sign out: %v", err)
 				} else {
 					t.logger.Printf("signed out")
+				}
+			case d := <-privClicked:
+				if until, err := askPrivileged(t.g, d); err != nil {
+					t.logger.Printf("privileged access: %v", err)
+				} else if d == 0 {
+					t.logger.Printf("privileged access switched off")
+				} else {
+					t.logger.Printf("privileged access asked for until %s", until.Local().Format(time.Kitchen))
 				}
 			case <-t.renew.ClickedCh:
 				t.mu.Lock()
@@ -307,6 +336,16 @@ func (t *trayApp) refresh() {
 	t.detail.SetTitle(v.Detail)
 	t.setDot(t.headline, &t.headlineDot, v.HeadlineDot)
 	t.setDot(t.detail, &t.detailDot, v.DetailDot)
+	if v.Privileged != "" {
+		t.privLine.SetTitle(v.Privileged)
+		if !t.privDotSet {
+			t.privLine.SetIcon(dotIcon(tray.DotBad))
+			t.privDotSet = true
+		}
+		t.privLine.Show()
+	} else {
+		t.privLine.Hide()
+	}
 	if note != "" {
 		t.note.SetTitle(note)
 		t.note.Show()
@@ -341,12 +380,64 @@ func (t *trayApp) refresh() {
 	} else {
 		t.signOut.Hide()
 	}
+	if pm := privilegedMenu(st, running, privilegedRole(), time.Now()); pm.show {
+		t.priv.Show()
+		if pm.on {
+			t.privOff.Show()
+		} else {
+			t.privOff.Hide()
+		}
+	} else {
+		t.priv.Hide()
+	}
 	if inProcess && v.Kind != tray.KindStopped && !v.SignInNeeded {
 		t.renew.Show()
 		t.renew.Enable()
 	} else {
 		t.renew.Hide() // another process's agent renews by itself; or it can't help
 	}
+}
+
+// privDurations are the tray's choices for how long privileged access
+// stays on.
+var privDurations = []struct {
+	label string
+	d     time.Duration
+}{
+	{"15 minutes", 15 * time.Minute},
+	{"1 hour", time.Hour},
+	{"4 hours", 4 * time.Hour},
+}
+
+// forwardClicks sends v on out for every click on in, so one select case
+// can serve several menu items.
+func forwardClicks[T any](ctx context.Context, in <-chan struct{}, out chan<- T, v T) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-in:
+			select {
+			case out <- v:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
+}
+
+type privMenu struct{ show, on bool }
+
+// privilegedMenu decides the Privileged access item: shown only while the
+// agent runs with a certificate whose token holds the privileged role.
+func privilegedMenu(st *agent.Status, running bool, role string, now time.Time) privMenu {
+	if st == nil || !running || st.State != agent.StateOK || !holdsRole(st.Roles, role) {
+		return privMenu{}
+	}
+	if u := st.PrivilegedUntil; !u.IsZero() && now.Before(u) {
+		return privMenu{show: true, on: true}
+	}
+	return privMenu{show: true}
 }
 
 // autoAction is what a tray whose agent needs a sign-in does by itself.

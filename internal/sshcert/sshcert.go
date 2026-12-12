@@ -35,6 +35,12 @@ const clockSkew = 5 * time.Minute
 // principal for whichever account the login asked for.
 const Principal = "shoossh"
 
+// PrivilegedPrincipal is listed as well while the user has switched on
+// privileged access. Hosts with privileged_principal refuse logins to
+// privileged accounts without it. The client chooses it, so a host only
+// ever uses it to deny: it narrows the user's own access, never widens it.
+const PrivilegedPrincipal = "shoossh-privileged"
+
 // Options describes a certificate.
 type Options struct {
 	// AccessToken is the PoP access token, bound to the signing key.
@@ -43,6 +49,10 @@ type Options struct {
 	KeyID string
 	// ValidBefore is when the certificate expires: the token's expiry.
 	ValidBefore time.Time
+	// Privileged adds PrivilegedPrincipal, for while the user has switched
+	// on privileged access. ValidBefore should then be no later than when
+	// that ends.
+	Privileged bool
 	// Now is the current time. Defaults to time.Now.
 	Now func() time.Time
 }
@@ -84,13 +94,17 @@ func New(key crypto.Signer, opts Options) (*ssh.Certificate, error) {
 		serialNum = serialNum<<8 | uint64(b)
 	}
 
+	principals := []string{Principal}
+	if opts.Privileged {
+		principals = append(principals, PrivilegedPrincipal)
+	}
 	cert := &ssh.Certificate{
 		Nonce:           nonce,
 		Key:             signer.PublicKey(),
 		Serial:          serialNum,
 		CertType:        ssh.UserCert,
 		KeyId:           opts.KeyID,
-		ValidPrincipals: []string{Principal},
+		ValidPrincipals: principals,
 		ValidAfter:      uint64(now().Add(-clockSkew).Unix()),
 		ValidBefore:     uint64(opts.ValidBefore.Unix()),
 		Permissions: ssh.Permissions{

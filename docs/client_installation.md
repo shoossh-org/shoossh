@@ -175,6 +175,17 @@ Identity:       <tenant-id>:<object-id> you@example.com
 
 Send that line to the server's administrator, or add it to an account's `~/.shoossh/authorized_identities` yourself (see [Granting access](../README.md#granting-access)). Until a server has a grant for you, it refuses your logins.
 
+## Privileged access
+
+If your organisation has given you the `SSH.Privileged` role, the tray shows **Privileged access**. Servers can be set up so that root and root-equivalent accounts only accept you while it's switched on. Choose how long, **15 minutes**, **1 hour** or **4 hours**. While it's on, the tray's status lines show *Privileged access on until* and the time, and **Privileged access → Switch off** ends it early. It switches itself off when the time is up, or when you sign out. Without a desktop:
+
+```
+shoossh privileged 1h
+shoossh privileged off
+```
+
+Without the role, you won't see the menu item.
+
 ## Good to know
 
 - **Your sign-in isn't saved to disk.** After you restart the computer, or quit the tray app, you sign in again. The tray app does this by itself when it starts, often without a prompt if your browser is still signed in to Microsoft.

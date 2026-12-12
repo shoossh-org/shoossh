@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+	"github.com/shoossh-org/shoossh/internal/authid"
 	"github.com/shoossh-org/shoossh/internal/dpop"
 	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"golang.org/x/crypto/ssh"
@@ -423,9 +424,8 @@ func TestPrivilegedRole(t *testing.T) {
 	c := f.v1Claims()
 	for _, a := range []*Account{
 		{Name: "root", UID: 0},
-		{Name: "root", UID: 999, Groups: []string{"daemon"}},              // system account
-		{Name: "root", UID: 1001, Groups: []string{"alice", "docker"}},    // root-equivalent group
-		{Name: "root", UID: 1001, Groups: []string{"alice", "sudo", "x"}}, // sudo
+		{Name: "root", UID: 999, Groups: []string{"daemon"}},           // system account
+		{Name: "root", UID: 1001, Groups: []string{"alice", "docker"}}, // root-equivalent group
 	} {
 		f.v.Account = a
 		_, err := f.check("root", c)
@@ -439,11 +439,14 @@ func TestPrivilegedRole(t *testing.T) {
 	if err != nil || res.Privileged != "uid 0" {
 		t.Errorf("root with the role: %+v, %v", res, err)
 	}
-	// An ordinary account needs no role.
+	// An ordinary account needs no role; nor, by default, does a member of
+	// sudo, wheel or admin, whom sudo still asks for a password.
 	delete(c, "roles")
-	f.v.Account = &Account{Name: "alice", UID: 1001, Groups: []string{"alice", "users"}}
-	if res, err := f.check("alice", c); err != nil || res.Privileged != "" {
-		t.Errorf("ordinary account: %+v, %v", res, err)
+	for _, groups := range [][]string{{"alice", "users"}, {"alice", "sudo", "wheel", "admin", "adm"}} {
+		f.v.Account = &Account{Name: "alice", UID: 1001, Groups: groups}
+		if res, err := f.check("alice", c); err != nil || res.Privileged != "" {
+			t.Errorf("ordinary account in %v: %+v, %v", groups, res, err)
+		}
 	}
 }
 
@@ -465,12 +468,13 @@ func TestPrivilegedSettings(t *testing.T) {
 			t.Errorf("%+v: %v", tc.a, err)
 		}
 	}
-	// privileged_group replaces the default list: sudo alone no longer counts.
+	// privileged_group replaces the default list: docker alone no longer
+	// counts.
 	f2 := newFixture(t, "privileged_role SSH.Privileged\nprivileged_group ops\n")
 	c = f2.v1Claims()
-	f2.v.Account = &Account{Name: "claude", UID: 1001, Groups: []string{"sudo"}}
+	f2.v.Account = &Account{Name: "claude", UID: 1001, Groups: []string{"docker"}}
 	if _, err := f2.check("claude", c); err != nil {
-		t.Errorf("sudo with a replaced list: %v", err)
+		t.Errorf("docker with a replaced list: %v", err)
 	}
 	f2.v.Account.Groups = []string{"ops"}
 	if _, err := f2.check("claude", c); err == nil || !strings.Contains(err.Error(), "member of ops") {
@@ -639,4 +643,117 @@ func TestLookupOnlyAfterTokenChecks(t *testing.T) {
 			t.Errorf("rule = %q, want the looked-up grant", res.Rule)
 		}
 	})
+}
+
+// checkElevated is check, with a certificate that lists the privileged
+// principal, as the agent issues while privileged access is switched on.
+func (f *fixture) checkElevated(user string, claims map[string]any) (*Result, error) {
+	cert, err := sshcert.New(f.userKey, sshcert.Options{
+		AccessToken: f.sign(claims, f.entraKey), KeyID: "test", ValidBefore: time.Now().Add(time.Hour), Privileged: true,
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return f.v.Check(context.Background(), user, cert.Type(), base64.StdEncoding.EncodeToString(cert.Marshal()))
+}
+
+func TestPrivilegedPrincipal(t *testing.T) {
+	f := newFixture(t, "privileged_principal shoossh-privileged\nallow alice "+tenant+":"+userOID+" "+userUPN+"\n")
+	c := f.v1Claims()
+
+	f.v.Account = &Account{Name: "root", UID: 0}
+	if _, err := f.check("root", c); err == nil || !strings.Contains(err.Error(), "hasn't switched on privileged access") {
+		t.Errorf("root without privileged access: %v", err)
+	}
+	res, err := f.checkElevated("root", c)
+	if err != nil || !res.Elevated || res.Privileged != "uid 0" {
+		t.Errorf("root with privileged access: %+v, %v", res, err)
+	}
+
+	// An ordinary account needs neither, and works either way.
+	f.v.Account = &Account{Name: "alice", UID: 1001, Groups: []string{"alice"}}
+	if _, err := f.check("alice", c); err != nil {
+		t.Errorf("ordinary account: %v", err)
+	}
+	if _, err := f.checkElevated("alice", c); err != nil {
+		t.Errorf("ordinary account, elevated: %v", err)
+	}
+
+	// With privileged_role as well, a privileged account needs both.
+	f2 := newFixture(t, "privileged_principal shoossh-privileged\nprivileged_role SSH.Privileged\n")
+	f2.v.Account = &Account{Name: "root", UID: 0}
+	c2 := f2.v1Claims()
+	if _, err := f2.checkElevated("root", c2); err == nil || !strings.Contains(err.Error(), "SSH.Privileged") {
+		t.Errorf("elevated without the role: %v", err)
+	}
+	c2["roles"] = []string{"SSH.Privileged"}
+	if _, err := f2.check("root", c2); err == nil || !strings.Contains(err.Error(), "privileged access") {
+		t.Errorf("the role without elevating: %v", err)
+	}
+	if _, err := f2.checkElevated("root", c2); err != nil {
+		t.Errorf("the role and elevated: %v", err)
+	}
+
+	if _, err := ParseConfig(strings.NewReader("tenant " + tenant + "\naudience x\nprivileged_principal -bad\n")); err == nil {
+		t.Error("accepted an invalid principal name")
+	}
+}
+
+// privilege="required" on a grant makes that login privileged, whatever
+// the account, even on a host with no privileged settings.
+func TestGrantRequiresPrivilege(t *testing.T) {
+	f := newFixture(t, "allow alice privilege=\"required\" "+tenant+":"+userOID+" "+userUPN+"\n")
+	if !f.v.Config.Allow[len(f.v.Config.Allow)-1].Options.PrivilegeRequired {
+		t.Fatal("the option wasn't read")
+	}
+	c := f.v1Claims()
+	if _, err := f.check("alice", c); err == nil || !strings.Contains(err.Error(), "grant requires privileged access") ||
+		!strings.Contains(err.Error(), "shoossh-privileged") {
+		t.Errorf("not switched on: %v", err)
+	}
+	res, err := f.checkElevated("alice", c)
+	if err != nil || !res.Elevated || res.Privileged != "the grant requires privileged access" ||
+		!strings.Contains(res.Rule, `allow alice privilege="required" `) {
+		t.Errorf("switched on: %+v, %v", res, err)
+	}
+
+	// From a user's file too; and another grant for the same person can't
+	// get round it.
+	f2 := newFixture(t, "allow alice "+tenant+":"+userOID+" "+userUPN+"\n")
+	f2.v.UserRules = []UserRule{{Options: authid.Options{PrivilegeRequired: true}, Identity: Identity{Tenant: tenant, Object: userOID}, UPN: userUPN, Source: "file:1"}}
+	c2 := f2.v1Claims()
+	if _, err := f2.check("alice", c2); err == nil || !strings.Contains(err.Error(), "grant requires privileged access") {
+		t.Errorf("an unmarked grant got round the option: %v", err)
+	}
+	if _, err := f2.checkElevated("alice", c2); err != nil {
+		t.Errorf("switched on: %v", err)
+	}
+
+	// The host's privileged_role applies to it as well.
+	f3 := newFixture(t, "privileged_role SSH.Privileged\nallow alice privilege=\"required\" "+tenant+":"+userOID+" "+userUPN+"\n")
+	f3.v.Account = &Account{Name: "alice", UID: 1001, Groups: []string{"alice"}}
+	c3 := f3.v1Claims()
+	if _, err := f3.checkElevated("alice", c3); err == nil || !strings.Contains(err.Error(), "SSH.Privileged") {
+		t.Errorf("without the role: %v", err)
+	}
+	c3["roles"] = []string{"SSH.Privileged"}
+	if _, err := f3.checkElevated("alice", c3); err != nil {
+		t.Errorf("with the role: %v", err)
+	}
+
+	// Others' grants, and other accounts, are unaffected.
+	f4 := newFixture(t, "allow alice privilege=\"required\" "+tenant+":aaaaaaaa-0000-4000-8000-000000000001 other@example.com\nallow alice "+tenant+":"+userOID+" "+userUPN+"\n")
+	if _, err := f4.check("alice", f4.v1Claims()); err != nil {
+		t.Errorf("someone else's option applied: %v", err)
+	}
+
+	for _, bad := range []string{
+		"allow alice privilege=\"sometimes\" " + tenant + ":" + userOID + " " + userUPN,
+		"allow alice privileged=\"required\" " + tenant + ":" + userOID + " " + userUPN,
+		"allow alice " + tenant + ":" + userOID + " privilege=\"required\" " + userUPN,
+	} {
+		if _, err := ParseConfig(strings.NewReader("tenant " + tenant + "\naudience a\n" + bad + "\n")); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
 }

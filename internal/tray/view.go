@@ -37,7 +37,11 @@ type View struct {
 	// HeadlineDot and DetailDot colour the marks beside those lines: green
 	// for signed in and for a valid certificate.
 	HeadlineDot, DetailDot Dot
-	Tooltip                string // shown on hover
+	// Privileged is a third status line while privileged access is on,
+	// such as "Privileged access on until 11:40"; empty otherwise. Its dot
+	// is DotBad, a reminder that logins can reach privileged accounts.
+	Privileged string
+	Tooltip    string // shown on hover
 	// SignInNeeded means the Sign in item should be offered prominently.
 	SignInNeeded bool
 	// SignedIn means there's a sign-in to sign out of.
@@ -80,7 +84,15 @@ func Describe(st *agent.Status, running bool, now time.Time) View {
 	default: // ok but expired: the renewer hasn't run since, e.g. after sleep
 		v = View{Kind: KindBusy, Headline: "Certificate expired", HeadlineDot: DotBusy, Detail: "Renewing"}
 	}
-	v.Tooltip = truncate("shoossh: "+v.Headline+"\n"+v.Detail, maxTooltip)
+	if running && st != nil && v.SignedIn && st.PrivilegedUntil.After(now) {
+		v.Privileged = "Privileged access on until " + clock(st.PrivilegedUntil)
+	}
+	tip := "shoossh: " + v.Headline + "\n" + v.Detail
+	if v.Privileged != "" {
+		// First, so the tooltip's limit never cuts it off.
+		tip = "shoossh: " + v.Privileged + "\n" + v.Headline + "\n" + v.Detail
+	}
+	v.Tooltip = truncate(tip, maxTooltip)
 	return v
 }
 

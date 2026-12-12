@@ -177,3 +177,23 @@ func TestDescribeSignedOut(t *testing.T) {
 		t.Errorf("ok: %+v", ok)
 	}
 }
+
+func TestDescribePrivileged(t *testing.T) {
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.Local)
+	st := &agent.Status{State: agent.StateOK, Identity: "alice@example.com",
+		CertExpires: now.Add(10 * time.Minute), NextAttempt: now.Add(10 * time.Minute), PrivilegedUntil: now.Add(10 * time.Minute)}
+	v := Describe(st, true, now)
+	if v.Privileged != "Privileged access on until 10:10" || !strings.HasPrefix(v.Tooltip, "shoossh: Privileged access on until 10:10\n") {
+		t.Errorf("on: %q, tooltip %q", v.Privileged, v.Tooltip)
+	}
+	if v := Describe(st, true, now.Add(10*time.Minute)); v.Privileged != "" {
+		t.Errorf("time up: %q", v.Privileged)
+	}
+	if v := Describe(st, false, now); v.Privileged != "" {
+		t.Errorf("agent not running: %q", v.Privileged)
+	}
+	st.PrivilegedUntil = time.Time{}
+	if v := Describe(st, true, now); v.Privileged != "" {
+		t.Errorf("off: %q", v.Privileged)
+	}
+}

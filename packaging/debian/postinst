@@ -24,6 +24,7 @@ write_config() {
 	db_get shoossh-verifier/upn_change_roles; upn_roles=$RET
 	db_get shoossh-verifier/login_groups;  login_groups=$RET
 	db_get shoossh-verifier/privileged_roles; privileged_roles=$RET
+	db_get shoossh-verifier/privileged_switch; privileged_switch=$RET
 	{
 		echo "# shoossh verifier configuration, read by 'shoossh verify'."
 		echo "# Written from the answers to 'dpkg-reconfigure shoossh-verifier'."
@@ -73,9 +74,17 @@ write_config() {
 			echo "# change what counts as privileged."
 			for r in $(echo "$privileged_roles" | tr ',' ' '); do echo "privileged_role $r"; done
 		fi
+		if [ "$privileged_switch" = true ]; then
+			echo
+			echo "# Privileged accounts also need privileged access switched on in"
+			echo "# shoossh, which adds this principal to the certificate for a while."
+			echo "privileged_principal shoossh-privileged"
+		fi
 		# Settings the questions don't cover, kept from the current file.
 		if [ -r "$CONF" ]; then
-			kept=$(grep -E '^[[:space:]]*(privileged_group|privileged_user|privileged_uid_below|authorized_identities|identities_helper|issuer|jwks_uri|scope)[[:space:]]' "$CONF" | grep -Ev '^[[:space:]]*scope[[:space:]]+ssh\.login[[:space:]]*(#.*)?$' || true)
+			# Grants with options, such as privilege="required", are kept as
+			# they are: the allow question only carries plain grants.
+			kept=$(grep -E '^[[:space:]]*((privileged_group|privileged_user|privileged_uid_below|authorized_identities|identities_helper|issuer|jwks_uri|scope)[[:space:]]|allow[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]#]*=)' "$CONF" | grep -Ev '^[[:space:]]*scope[[:space:]]+ssh\.login[[:space:]]*(#.*)?$' || true)
 			if [ -n "$kept" ]; then
 				echo
 				echo "# Kept from the previous file."

@@ -112,6 +112,21 @@ func parseAuthorizedIdentities(r io.Reader, file string) (rules []Rule, warnings
 			continue
 		}
 		f := strings.Fields(line)
+		var opts Options
+		if IsOptions(f[0]) {
+			o, oerr := ParseOptions(f[0])
+			if oerr != nil {
+				// Not the error itself: it quotes the option, and warnings
+				// mustn't show the file's contents.
+				warnings = append(warnings, fmt.Sprintf("%s:%d has an option shoossh doesn't know, or a malformed one, such as a typo in privilege=\"required\"; skipped", file, n))
+				continue
+			}
+			opts = o
+			if f = f[1:]; len(f) == 0 {
+				warnings = append(warnings, fmt.Sprintf("%s:%d has options but no identity; skipped", file, n))
+				continue
+			}
+		}
 		id, err := Parse(f[0])
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("%s:%d is not <tenant-id>:<object-id> <upn>; skipped", file, n))
@@ -121,7 +136,7 @@ func parseAuthorizedIdentities(r io.Reader, file string) (rules []Rule, warnings
 			warnings = append(warnings, fmt.Sprintf("%s:%d needs the user's UPN after the identity; skipped", file, n))
 			continue
 		}
-		rules = append(rules, Rule{Identity: id, UPN: f[1], Source: fmt.Sprintf("%s:%d", file, n)})
+		rules = append(rules, Rule{Options: opts, Identity: id, UPN: f[1], Source: fmt.Sprintf("%s:%d", file, n)})
 	}
 	if err := sc.Err(); err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", file, err)

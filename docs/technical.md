@@ -281,6 +281,7 @@ shoossh-verifier shoossh-verifier/require_roles string SSH.Prod
 shoossh-verifier shoossh-verifier/upn_change_roles string SSH.UPNChange
 shoossh-verifier shoossh-verifier/login_groups string shoossh-users
 shoossh-verifier shoossh-verifier/privileged_roles string SSH.Privileged
+shoossh-verifier shoossh-verifier/privileged_switch boolean true
 shoossh-verifier shoossh-verifier/configure_sshd boolean true
 shoossh-verifier shoossh-verifier/authorized_keys boolean false
 ```
@@ -321,7 +322,7 @@ audience <api-application-id>              # the API's application ID (v2 tokens
 client   <client-application-id>           # optional: only accept tokens issued to shoossh
 scope    ssh.login                         # the default
 
-# allow <unix-user> <tenant-id>:<object-id> <upn>; 'shoossh status' shows a user's
+# allow <unix-user> [privilege="required"] <tenant-id>:<object-id> <upn>; 'shoossh status' shows a user's
 allow    root   <directory-tenant-id>:<your-object-id> you@example.com
 allow    alice  <directory-tenant-id>:<alice's-object-id> alice@example.com
 
@@ -331,6 +332,8 @@ upn_change_role SSH.UPNChange
 # optional: only accounts in this group; privileged accounts need this role
 login_group     shoossh-users
 privileged_role SSH.Privileged
+# optional: privileged accounts also need privileged access switched on
+privileged_principal shoossh-privileged
 
 # optional: only tokens holding one of these app roles may log in at all
 require_role SSH.Prod
@@ -385,6 +388,15 @@ Identity:       <tenant-id>:<object-id> you@example.com
 <tenant-id>:<object-id> you@example.com my laptop
 ```
 
+**Grant options.** As in `authorized_keys`, options go before the identity, in `name="value"` form separated by commas. There's one so far: `privilege="required"`. Both kinds of grant accept it, with the option after the account name in an `allow` line:
+
+```
+privilege="required" <tenant-id>:<object-id> you@example.com
+allow deploy privilege="required" <tenant-id>:<object-id> bob@example.com
+```
+
+A login through such a grant counts as privileged whatever the account (`privileged="the grant requires privileged access"` in the log). It needs privileged access switched on: the `privileged_principal`, or `shoossh-privileged` on hosts that don't set one, so the option never quietly does nothing. It also needs a role from `privileged_role`, if the host sets it. If any of a person's grants for an account has the option, it applies whichever grant lets them in, so a second, plain grant can't get round it. Options only narrow a grant. An unknown option or value makes the line invalid: `verifier.conf` fails its check, and a line in `authorized_identities` is skipped, so a typo never leaves a grant wider than meant. A shoossh too old to know about options drops such lines the same way. The package keeps `allow` lines with options as they are when it rewrites `verifier.conf`.
+
 The rules are those of `sshd`'s `StrictModes`: the home folder, `.shoossh` and the file must be owned by the user or root and not writable by group or others, and `.shoossh` and the file can't be symlinks. Otherwise the file is ignored, and the log says why. Lines that aren't identities are skipped and reported by line number, without their contents. `authorized_identities no` in `verifier.conf` turns these files off.
 
 The verifier never runs as root; it refuses to. Home folders are often private (`/root` always is), so it reads these files through a separate, small helper, `/usr/libexec/shoossh/read-identities`, which `/etc/sudoers.d/shoossh` lets the `shoossh` user run as root. The helper takes only a user name, looks the user up with `getent`, opens each folder with `O_NOFOLLOW` and checks it on the open file, so nothing can be swapped in between the check and the read, and prints only the valid identity and UPN pairs. It never handles tokens, keys or the network, and the verifier checks its output again. The verifier only runs it, and only looks up the account's uid and groups, once the token has passed every check that needs nothing from the host: its signature, issuer, tenant, audience, expiry, scope and key binding, and any required role. So a certificate carrying a junk token never makes the host run sudo or look anyone up. Without sudo, the verifier reads the file itself, which works when the `shoossh` user can.
@@ -395,12 +407,17 @@ The verifier never runs as root; it refuses to. Home folders are often private (
 - `privileged_role <app role>`: logging in to a privileged account needs the token to hold this Entra app role, such as `SSH.Privileged`. Because it's assigned per person in Entra, it can be time-limited with PIM and withdrawn everywhere at once. Privileged means:
   - root, or any account with uid 0;
   - a system account: uid below `UID_MIN` from `/etc/login.defs`, usually 1000 (`privileged_uid_below` overrides it);
-  - a member of a group that gives root or root's secrets: `root sudo wheel admin adm docker lxd libvirt disk shadow staff`. `privileged_group`, repeatable, replaces that list;
+  - a member of a group that gives root without a password: `root docker lxd libvirt disk shadow staff`. `privileged_group`, repeatable, replaces that list;
+  - not, by default, a member of `sudo`, `wheel`, `admin` or `adm`. shoossh decides who may log in to which account; what the account may do afterwards is for sudoers. Counting them would make admins switch on privileged access just to use their own accounts. To count them anyway, add `privileged_group sudo` along with the default groups you want to keep, or list `NOPASSWD` accounts with `privileged_user`;
   - an account listed with `privileged_user`. Use this for accounts that get sudo through a `sudoers` line naming them directly, which the verifier can't read.
 
 The verifier looks up the account's uid and groups through NSS (`getent`, `id`), so LDAP and SSSD accounts work, and no root is needed. If the lookup fails, the login is refused. Each `ALLOW` of a privileged account logs why it counts as privileged.
 
-So with both on, logging in as root takes a grant, root in `shoossh-users` on that host, and the `SSH.Privileged` role in Entra.
+- `privileged_principal shoossh-privileged`: logging in to a privileged account also needs the certificate to list this principal. The agent lists it only while the person has switched on privileged access, from the tray's **Privileged access** menu (15 minutes, 1 hour or 4 hours) or with `shoossh privileged 1h`, for at most 8 hours. The certificate then expires when privileged access ends, and the agent goes back to an ordinary one. It switches off by itself when the time is up, when the person signs out, or when a renewed token no longer holds the role. `shoossh privileged off` ends it early.
+
+  The tray offers the switch only when the token holds `SSH.Privileged`, or the role named by `SHOOSSH_PRIVILEGED_ROLE`, so pair this with `privileged_role`. The certificate is self-signed, so the person chooses the principal: the host uses it only to refuse, never to allow. It narrows a person's own access, guarding against mistakes and scripts that run as them. It doesn't stop software that controls their agent, which could switch it on too; for a time limit Entra enforces, use PIM on the role. `ALLOW` lines record `elevated=yes` when the principal was listed.
+
+So with all of them on, logging in as root takes a grant, root in `shoossh-users` on that host, the `SSH.Privileged` role in Entra, and privileged access switched on.
 
 **App roles.** To be able to withdraw access centrally in Entra, on top of the hosts' grants, define app roles on the app registration (*App roles*, allowed member types *Users/Groups*). Give each a value such as `SSH.Admin` or `SSH.Prod`. Then assign users or groups to them under its *Enterprise application* → *Users and groups*. Assigning groups needs Entra ID P1. Entra puts the assigned roles in the access token's `roles` claim, in v1 and v2 tokens alike. The verifier uses them as a gate: `require_role <value>`, repeatable, makes a host refuse any token that holds none of the listed roles, whatever the grants say. It doesn't let anyone in by itself: a user needs a grant as well. Give production hosts `require_role SSH.Prod`, and someone granted a login there still can't use it once the role is removed in Entra.
 

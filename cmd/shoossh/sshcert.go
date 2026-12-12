@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shoossh-org/shoossh/internal/entra"
 	"github.com/shoossh-org/shoossh/internal/session"
 	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"github.com/spf13/cobra"
@@ -21,8 +22,9 @@ import (
 
 func newSSHCertCmd(g *globalFlags) *cobra.Command {
 	var (
-		apiScopes []string
-		out       string
+		apiScopes  []string
+		out        string
+		privileged bool
 	)
 	cmd := &cobra.Command{
 		Use:   "ssh-cert",
@@ -37,7 +39,12 @@ the certificate (<out>-cert.pub). ssh picks up the certificate automatically:
 
     ssh -i ~/.ssh/id_shoossh user@host
 
-Run it again for a new certificate when the token expires.`,
+Run it again for a new certificate when the token expires.
+
+With --privileged, the certificate also lists the privileged principal, so
+hosts that ask for privileged access accept it for privileged accounts such
+as root. It needs the privileged role (SSH.Privileged, or
+SHOOSSH_PRIVILEGED_ROLE) in the token.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			s, key, _, err := loadSignedIn(g)
 			if err != nil {
@@ -54,11 +61,16 @@ Run it again for a new certificate when the token expires.`,
 				return errors.New("Entra didn't say when the access token expires")
 			}
 
+			if privileged && !holdsRole(entra.Roles(tok.AccessToken), privilegedRole()) {
+				return fmt.Errorf("--privileged needs the %s role, and your token doesn't have it; ask your administrator", privilegedRole())
+			}
+
 			keyID := certKeyID(s)
 			cert, err := sshcert.New(key, sshcert.Options{
 				AccessToken: tok.AccessToken,
 				KeyID:       keyID,
 				ValidBefore: tok.ExpiresAt,
+				Privileged:  privileged,
 			})
 			if err != nil {
 				return err
@@ -86,6 +98,7 @@ Run it again for a new certificate when the token expires.`,
 	f := cmd.Flags()
 	f.StringSliceVar(&apiScopes, "api-scope", splitEnv("SHOOSSH_API_SCOPE"), "API scope to request (defaults to the last one used)")
 	f.StringVar(&out, "out", "~/.ssh/id_shoossh", "path of the SSH private key; the certificate is written next to it")
+	f.BoolVar(&privileged, "privileged", false, "list the privileged principal too, for privileged accounts such as root")
 	return cmd
 }
 

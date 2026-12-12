@@ -70,7 +70,7 @@ func newRootCmd() *cobra.Command {
 			g.dir = moveLegacyDir(g.dir, cmd.ErrOrStderr())
 		}
 	}
-	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newAgentCmd(g), newStatusCmd(g), newLogoutCmd(g), newTrayCmd(g), newVerifyCmd())
+	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newAgentCmd(g), newStatusCmd(g), newPrivilegedCmd(g), newLogoutCmd(g), newTrayCmd(g), newVerifyCmd())
 	return root
 }
 
@@ -533,6 +533,11 @@ func printAgentStatus(out io.Writer, g *globalFlags) {
 		fmt.Fprintf(out, "Certificate:    valid until %s\n", st.CertExpires.Local().Format(time.RFC1123))
 	} else {
 		fmt.Fprintln(out, "Certificate:    none")
+	}
+	if !st.PrivilegedUntil.IsZero() {
+		fmt.Fprintf(out, "Privileged:     on until %s\n", st.PrivilegedUntil.Local().Format(time.RFC1123))
+	} else if holdsRole(st.Roles, privilegedRole()) {
+		fmt.Fprintln(out, "Privileged:     off ('shoossh privileged 1h' to switch it on)")
 	}
 	fmt.Fprintf(out, "Next renewal:   %s\n", st.NextAttempt.Local().Format(time.RFC1123))
 	if st.State != agent.StateOK && st.LastError != "" {

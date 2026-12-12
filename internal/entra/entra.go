@@ -188,6 +188,27 @@ func (e *ErrNotBound) Error() string {
 // inspect reports how accessToken is bound. It decodes the token without
 // verifying its signature: the API's verifier does that. This check only
 // catches Entra issuing a bearer token when a bound one was asked for.
+// Roles returns the app roles in an access token's roles claim, without
+// checking the token: the client uses them only to decide what to offer,
+// such as privileged access. Hosts check the token themselves.
+func Roles(accessToken string) []string {
+	parts := strings.Split(accessToken, ".")
+	if len(parts) != 3 {
+		return nil
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil
+	}
+	var claims struct {
+		Roles []string `json:"roles"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return nil
+	}
+	return claims.Roles
+}
+
 func inspect(accessToken, tokenType string) Binding {
 	b := Binding{TokenType: tokenType}
 	parts := strings.Split(accessToken, ".")
