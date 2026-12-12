@@ -263,3 +263,87 @@ func mustSSHKey(t *testing.T, k *ecdsa.PrivateKey) ssh.PublicKey {
 	}
 	return p
 }
+
+// An allow rule can name an app role instead of a user.
+func TestAllowByRole(t *testing.T) {
+	f := newFixture(t, "allow deploy role:SSH.Deploy\n")
+	c := f.v1Claims()
+	c["upn"], c["oid"] = "someone.else@example.com", "00000000-0000-0000-0000-000000000001"
+
+	if _, err := f.check("deploy", c); err == nil || !strings.Contains(err.Error(), "token roles: none") {
+		t.Errorf("without the role: err = %v", err)
+	}
+	c["roles"] = []string{"SSH.Other", "SSH.Deploy"}
+	res, err := f.check("deploy", c)
+	if err != nil {
+		t.Fatalf("with the role: %v", err)
+	}
+	if res.Rule != "role:SSH.Deploy" {
+		t.Errorf("rule = %q", res.Rule)
+	}
+	// Role values are case-sensitive, as Entra issues them.
+	c["roles"] = []string{"ssh.deploy"}
+	if _, err := f.check("deploy", c); err == nil {
+		t.Error("matched a role in the wrong case")
+	}
+	// The role lets its holders in as that account only.
+	c["roles"] = []string{"SSH.Deploy"}
+	if _, err := f.check("root", c); err == nil {
+		t.Error("the deploy role let someone in as root")
+	}
+}
+
+// Root can be granted by role, like any account.
+func TestRootByRole(t *testing.T) {
+	f := newFixture(t, "allow root role:SSH.Admin\n")
+	c := f.v1Claims()
+	c["upn"], c["oid"] = "admin@example.com", "00000000-0000-0000-0000-000000000002"
+	c["roles"] = []string{"SSH.Admin"}
+	if res, err := f.check("root", c); err != nil || res.User != "root" {
+		t.Fatalf("root by role: %v, %v", res, err)
+	}
+}
+
+// require_role gates the whole host, on top of the allow rules.
+func TestRequireRole(t *testing.T) {
+	f := newFixture(t, "require_role SSH.Prod\nrequire_role SSH.Breakglass\n")
+	c := f.v1Claims() // allowed as root by UPN, but has no roles
+
+	_, err := f.check("root", c)
+	if err == nil || !strings.Contains(err.Error(), "SSH.Prod or SSH.Breakglass") {
+		t.Fatalf("no role: err = %v", err)
+	}
+	c["roles"] = []string{"SSH.Breakglass"} // any one of them is enough
+	if _, err := f.check("root", c); err != nil {
+		t.Errorf("with one required role: %v", err)
+	}
+	// The required role doesn't stand in for an allow rule.
+	if _, err := f.check("nobody", c); err == nil {
+		t.Error("require_role alone let the user in as an account with no allow rule")
+	}
+}
+
+// v2 tokens carry roles in the same claim.
+func TestRoleInV2Token(t *testing.T) {
+	f := newFixture(t, "allow ops role:SSH.Ops\n")
+	c := f.v1Claims()
+	delete(c, "upn")
+	c["iss"] = "https://login.microsoftonline.com/" + tenant + "/v2.0"
+	c["aud"], c["ver"], c["azp"] = apiID, "2.0", clientID
+	delete(c, "appid")
+	c["roles"] = []string{"SSH.Ops"}
+	if _, err := f.check("ops", c); err != nil {
+		t.Errorf("v2 token with role: %v", err)
+	}
+}
+
+func TestRoleConfigErrors(t *testing.T) {
+	_, err := ParseConfig(strings.NewReader("tenant " + tenant + "\naudience " + apiURI + "\nallow root role:\n"))
+	if err == nil || !strings.Contains(err.Error(), "role:") {
+		t.Errorf("empty role: err = %v", err)
+	}
+	_, err = ParseConfig(strings.NewReader("tenant " + tenant + "\naudience " + apiURI + "\nrequire_role\n"))
+	if err == nil {
+		t.Error("require_role without a value was accepted")
+	}
+}

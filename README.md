@@ -239,9 +239,14 @@ audience <api-application-id>              # the API's application ID (v2 tokens
 client   <client-application-id>           # optional: only accept tokens issued to shoossh
 scope    ssh.login                         # the default
 
-# allow <unix-user> <identity>: identity is oid:<object-id> or a user name (UPN)
+# allow <unix-user> <identity>: identity is oid:<object-id>, a user name (UPN),
+# or role:<app-role> for anyone Entra has assigned that app role
 allow    root   oid:<your-object-id>
 allow    alice  alice@example.com
+allow    deploy role:SSH.Deploy
+
+# optional: only tokens holding one of these app roles may log in at all
+require_role SSH.Prod
 
 log      /var/log/shoossh.log
 cache    /var/cache/shoossh
@@ -254,7 +259,14 @@ AuthorizedKeysCommand /usr/local/bin/shoossh verify %u %k %t
 AuthorizedKeysCommandUser shoossh
 ```
 
-For each login, the verifier checks the token's Entra signature, issuer, tenant, audience, expiry and `ssh.login` scope. It also checks that the token is bound to the certificate's key, and that the policy allows the user to log in as the requested account. If all of that passes, it answers `sshd` with `cert-authority,principals="<user>" <certificate key>`. `sshd` then checks the certificate and the login signature itself. Keys that aren't shoossh certificates get no answer, so `authorized_keys` keeps working alongside it. Each decision is logged as `ALLOW` or `DENY` with the reason. Logging in as root needs nothing special: it's an `allow` line like any other, and `sshd`'s default `PermitRootLogin prohibit-password` already permits certificate logins.
+For each login, the verifier checks the token's Entra signature, issuer, tenant, audience, expiry and `ssh.login` scope. It also checks that the token is bound to the certificate's key, and that the policy allows the user to log in as the requested account. If all of that passes, it answers `sshd` with `cert-authority,principals="<user>" <certificate key>`. `sshd` then checks the certificate and the login signature itself. Keys that aren't shoossh certificates get no answer, so `authorized_keys` keeps working alongside it. Each decision is logged as `ALLOW`, naming the rule that matched, or `DENY` with the reason. Logging in as root needs nothing special: it's an `allow` line like any other, and `sshd`'s default `PermitRootLogin prohibit-password` already permits certificate logins.
+
+**App roles.** To manage access in Entra rather than in each host's file, define app roles on the **API's** app registration (*App roles*, allowed member types *Users/Groups*). Give each a value such as `SSH.Admin` or `SSH.Prod`. Then assign users or groups to them under the API's *Enterprise application* → *Users and groups*. Assigning groups needs Entra ID P1. Entra puts the assigned roles in the access token's `roles` claim, in v1 and v2 tokens alike. The verifier uses them in two ways:
+
+- `allow <unix-user> role:<value>` lets anyone holding the role log in as that account, for example `allow root role:SSH.Admin`.
+- `require_role <value>`, repeatable, makes a host refuse any token that holds none of the listed roles, whatever the `allow` lines say. It doesn't let anyone in by itself. Give production hosts `require_role SSH.Prod` and a dev role on its own will never reach them.
+
+Role values are matched exactly, case included, as Entra issues them. Role changes take effect on the next access token, so within about an hour, or straight away after **Renew now** in the tray. A role removed in Entra stops working when the current token expires.
 
 **Proof-of-possession schemes.** `--scheme shr` (the default) uses Entra's signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. `--scheme dpop` uses standard DPoP (RFC 9449), which Entra ignored in testing. `shoossh` checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, `shoossh` refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
 

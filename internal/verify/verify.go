@@ -60,6 +60,9 @@ type Result struct {
 	Identity string // the token's user, for logs
 	OID      string
 	Expires  time.Time
+	// Rule is the allow rule's identity that let the user in, such as
+	// role:SSH.Admin, for the log.
+	Rule string
 }
 
 // Claims are the access token claims the verifier uses. Entra v1 and v2
@@ -77,6 +80,7 @@ type Claims struct {
 	UPN               string          `json:"upn"`
 	PreferredUsername string          `json:"preferred_username"`
 	UniqueName        string          `json:"unique_name"`
+	Roles             []string        `json:"roles"` // app roles assigned to the user for the API
 	Cnf               *struct {
 		KID string `json:"kid"` // Entra SHR
 		JKT string `json:"jkt"` // DPoP
@@ -124,8 +128,15 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 	}
 
 	identity := firstNonEmpty(claims.UPN, claims.PreferredUsername, claims.UniqueName, claims.ObjectID)
-	if !v.allowed(user, claims) {
-		return nil, fmt.Errorf("policy does not allow %s to log in as %s", identity, user)
+	if req := v.Config.RequireRoles; len(req) > 0 && !slices.ContainsFunc(req, func(r string) bool {
+		return slices.Contains(claims.Roles, r)
+	}) {
+		return nil, fmt.Errorf("%s doesn't hold a role this host requires (%s); token roles: %s",
+			identity, strings.Join(req, " or "), describeRoles(claims.Roles))
+	}
+	rule, ok := v.allowed(user, claims)
+	if !ok {
+		return nil, fmt.Errorf("policy does not allow %s to log in as %s (token roles: %s)", identity, user, describeRoles(claims.Roles))
 	}
 	keyLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert.Key)))
 	return &Result{
@@ -134,6 +145,7 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 		Identity: identity,
 		OID:      claims.ObjectID,
 		Expires:  time.Unix(claims.Expiry, 0),
+		Rule:     rule,
 	}, nil
 }
 
@@ -189,24 +201,39 @@ func (v *Verifier) verifyToken(ctx context.Context, token string) (*Claims, erro
 	return &c, nil
 }
 
-func (v *Verifier) allowed(user string, c *Claims) bool {
+// allowed returns the identity of the first allow rule that lets the token's
+// user log in as user.
+func (v *Verifier) allowed(user string, c *Claims) (string, bool) {
 	for _, r := range v.Config.Allow {
 		if r.Principal != user {
 			continue
 		}
 		if oid, ok := strings.CutPrefix(r.Identity, "oid:"); ok {
 			if c.ObjectID != "" && strings.EqualFold(oid, c.ObjectID) {
-				return true
+				return r.Identity, true
+			}
+			continue
+		}
+		if role, ok := strings.CutPrefix(r.Identity, "role:"); ok {
+			if slices.Contains(c.Roles, role) { // exact: role values are case-sensitive
+				return r.Identity, true
 			}
 			continue
 		}
 		for _, name := range []string{c.UPN, c.PreferredUsername, c.UniqueName} {
 			if name != "" && strings.EqualFold(name, r.Identity) {
-				return true
+				return r.Identity, true
 			}
 		}
 	}
-	return false
+	return "", false
+}
+
+func describeRoles(roles []string) string {
+	if len(roles) == 0 {
+		return "none"
+	}
+	return strings.Join(roles, ", ")
 }
 
 // audienceMatches accepts aud as a string or an array of strings.

@@ -20,12 +20,21 @@ const DefaultConfigPath = "/etc/shoossh/verifier.conf"
 //	client    <client application ID>                      (optional, repeatable)
 //	scope     ssh.login                                    (default ssh.login)
 //	allow     <unix-user> <identity>                       (repeatable)
+//	require_role <app role>                                (optional, repeatable)
 //	log       /var/log/shoossh.log                         (optional)
 //	cache     /var/cache/shoossh                           (optional)
 //
-// An identity is oid:<object-id>, or a user name such as alice@example.com,
+// An identity is oid:<object-id>, a user name such as alice@example.com
 // matched case-insensitively against the token's upn, preferred_username or
-// unique_name. The object ID is stable; names can be reassigned.
+// unique_name, or role:<app role>, matching anyone the token says holds that
+// role. The object ID is stable; names can be reassigned.
+//
+// App roles are defined on the API's app registration and assigned to users
+// or groups in Entra; they arrive in the access token's roles claim. Role
+// names are matched exactly, as Entra issues them. With require_role, a token
+// must hold at least one of the listed roles to log in at all, whatever the
+// allow lines say: a way to keep, say, production hosts to a production
+// role.
 //
 // issuer and jwks_uri override the Entra defaults derived from the tenant,
 // for tests and sovereign clouds.
@@ -35,10 +44,13 @@ type Config struct {
 	Clients   []string
 	Scope     string
 	Allow     []Rule
-	Issuers   []string
-	JWKSURI   string
-	LogPath   string
-	CacheDir  string
+	// RequireRoles: if set, the token must hold at least one of these app
+	// roles.
+	RequireRoles []string
+	Issuers      []string
+	JWKSURI      string
+	LogPath      string
+	CacheDir     string
 }
 
 // Rule allows an identity to log in as a Unix user.
@@ -96,7 +108,12 @@ func ParseConfig(r io.Reader) (*Config, error) {
 			if !validPrincipal(f[1]) {
 				return nil, fmt.Errorf("line %d: %q is not a valid Unix user name", n, f[1])
 			}
+			if role, ok := strings.CutPrefix(f[2], "role:"); ok && role == "" {
+				return nil, fmt.Errorf("line %d: role: needs the app role's value, e.g. role:SSH.Admin", n)
+			}
 			c.Allow = append(c.Allow, Rule{Principal: f[1], Identity: f[2]})
+		case "require_role":
+			c.RequireRoles = append(c.RequireRoles, f[1])
 		case "issuer":
 			c.Issuers = append(c.Issuers, f[1])
 		case "jwks_uri":

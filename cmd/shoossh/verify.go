@@ -44,8 +44,8 @@ the log file named in the configuration.`,
 				logger.Printf("DENY user=%s: %v", user, err)
 				return errors.New("denied")
 			}
-			logger.Printf("ALLOW user=%s identity=%s oid=%s token_expires=%s",
-				res.User, res.Identity, res.OID, res.Expires.UTC().Format(time.RFC3339))
+			logger.Printf("ALLOW user=%s identity=%s oid=%s rule=%s token_expires=%s",
+				res.User, res.Identity, res.OID, res.Rule, res.Expires.UTC().Format(time.RFC3339))
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), res.Line)
 			return err
 		},
