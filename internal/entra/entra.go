@@ -101,6 +101,9 @@ type Config struct {
 	HTTPClient *http.Client
 	// CallbackHTML is shown in the browser after sign-in.
 	CallbackHTML string
+	// Version, if set, is shown on the default page after sign-in, so the
+	// user can see which shoossh signed them in.
+	Version string
 }
 
 // IssuerURL returns the OIDC issuer for the configuration.

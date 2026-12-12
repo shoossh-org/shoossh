@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -153,7 +154,7 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 
 	callbackHTML := cfg.CallbackHTML
 	if callbackHTML == "" {
-		callbackHTML = defaultCallbackHTML
+		callbackHTML = withVersion(defaultCallbackHTML, cfg.Version)
 	}
 	var exchanged sync.Mutex // one code exchange per sign-in
 	done := false
@@ -248,6 +249,16 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 	}
 	result.PoPHonoured = tokens.TokenType != "" && equalFold(tokens.TokenType, scheme.expectedTokenType())
 	return result, nil
+}
+
+// withVersion fills the page's version line, or removes it when there's
+// no version to show.
+func withVersion(page, version string) string {
+	line := ""
+	if version != "" {
+		line = `<div class="version">version ` + html.EscapeString(version) + `</div>`
+	}
+	return strings.Replace(page, "<!--version-->", line, 1)
 }
 
 // signInTokens are the code exchange's tokens, the ID token checked.

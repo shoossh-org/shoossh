@@ -313,6 +313,7 @@ func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Sess
 		Out:      o.out,
 		// Entra ignores the port of a localhost redirect URI.
 		RedirectPort: o.redirectPort,
+		Version:      currentBuild().short(),
 	}
 	if o.browser {
 		cfg.OpenURL = openBrowser

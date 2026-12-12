@@ -51,6 +51,15 @@ func currentBuild() buildInfo {
 }
 
 // String is the one line --version prints.
+// short is the version for people: "0.2.0" for a release, or
+// "development build (fd390a3)" with the commit.
+func (b buildInfo) short() string {
+	if version == "" && b.Commit != "" {
+		return b.Version + " (" + b.Commit + ")"
+	}
+	return b.Version
+}
+
 func (b buildInfo) String() string {
 	s := b.Version
 	if b.Commit != "" {
