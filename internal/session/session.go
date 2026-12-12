@@ -16,19 +16,22 @@ import (
 // access tokens bound to a key of their own. It must move into protected
 // storage (DPAPI, or a TPM-sealed blob) before shoosh is used for real.
 type Session struct {
-	TenantID      string    `json:"tenant_id"`
-	ClientID      string    `json:"client_id"`
-	Issuer        string    `json:"issuer"`
-	Scheme        string    `json:"scheme"`
-	TokenEndpoint string    `json:"token_endpoint"`
-	KeyThumbprint string    `json:"key_thumbprint"`
-	RefreshToken  string    `json:"refresh_token"`
-	IDToken       string    `json:"id_token"`
-	Subject       string    `json:"sub"`
-	Name          string    `json:"name,omitempty"`
-	Username      string    `json:"preferred_username,omitempty"`
-	SignedInAt    time.Time `json:"signed_in_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	TenantID      string `json:"tenant_id"`
+	ClientID      string `json:"client_id"`
+	Issuer        string `json:"issuer"`
+	Scheme        string `json:"scheme"`
+	TokenEndpoint string `json:"token_endpoint"`
+	KeyThumbprint string `json:"key_thumbprint"`
+	// APIScopes are the scopes last requested for the API, reused by
+	// 'shoosh token' and 'shoosh ssh-cert' when none are given.
+	APIScopes    []string  `json:"api_scopes,omitempty"`
+	RefreshToken string    `json:"refresh_token"`
+	IDToken      string    `json:"id_token"`
+	Subject      string    `json:"sub"`
+	Name         string    `json:"name,omitempty"`
+	Username     string    `json:"preferred_username,omitempty"`
+	SignedInAt   time.Time `json:"signed_in_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // Load reads a session file.

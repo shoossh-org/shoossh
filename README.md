@@ -149,6 +149,16 @@ shoosh token --api-scope api://shoosh-ssh/ssh.login
 
 You can do both in one go with `shoosh login ... --api-scope api://shoosh-ssh/ssh.login`. `shoosh status` shows who is signed in and the key's thumbprint.
 
+**Step 3: get an SSH certificate.** This fetches a fresh access token and writes `~/.ssh/id_shoossh`, `id_shoossh.pub` and `id_shoossh-cert.pub`:
+
+```
+shoosh ssh-cert --principal <unix-user>
+```
+
+The certificate is signed by the shoossh key itself, and carries the access token in a `pop-token@shoossh.org` extension. It expires when the token does, after about an hour, so run the command again for a new one. `ssh -i ~/.ssh/id_shoossh <unix-user>@<host>` presents it, but a host only accepts it once the token verifier is installed there.
+
+shoosh remembers the API scope from the last `login` or `token`, so `--api-scope` can usually be left out.
+
 **Proof-of-possession schemes.** `--scheme shr` (the default) uses Entra's signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. `--scheme dpop` uses standard DPoP (RFC 9449), which Entra ignored in testing. shoosh checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, shoosh refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
 
 ## Token roles

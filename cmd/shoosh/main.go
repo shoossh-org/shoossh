@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,7 +45,7 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().StringVar(&g.dir, "dir", defaultDir(), "directory for the key and session files")
-	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newStatusCmd(g))
+	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newStatusCmd(g))
 	return root
 }
 
@@ -126,6 +127,7 @@ With --api-scope, also runs step 2 and prints the API access token.`,
 				KeyThumbprint: prover.Thumbprint(),
 				RefreshToken:  res.RefreshToken,
 				IDToken:       res.IDToken,
+				APIScopes:     apiScopes,
 				SignedInAt:    time.Now().UTC(),
 			}
 			if c := res.Claims; c != nil {
@@ -170,25 +172,9 @@ func newTokenCmd(g *globalFlags) *cobra.Command {
 registration has permission to call, bound to the shoosh key. Prints the
 access token on stdout.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if len(apiScopes) == 0 {
-				return errors.New("--api-scope is required, for example api://<api-app-id>/ssh.login")
-			}
-			s, err := session.Load(g.sessionPath())
-			if errors.Is(err, fs.ErrNotExist) {
-				return errors.New("not signed in; run 'shoosh login' first")
-			} else if err != nil {
-				return err
-			}
-			key, err := keystore.Load(g.keyPath())
-			if err != nil {
-				return fmt.Errorf("load key: %w", err)
-			}
-			prover, err := dpop.NewProver(key)
+			s, _, prover, err := loadSignedIn(g)
 			if err != nil {
 				return err
-			}
-			if prover.Thumbprint() != s.KeyThumbprint {
-				return errors.New("the key has changed since sign-in; run 'shoosh login' again")
 			}
 			return requestAndPrint(cmd, g, s, prover, apiScopes, jsonOut, allowUnbound)
 		},
@@ -203,34 +189,77 @@ type flagSet interface {
 }
 
 func addTokenFlags(f flagSet, apiScopes *[]string, jsonOut, allowUnbound *bool) {
-	f.StringSliceVar(apiScopes, "api-scope", splitEnv("SHOOSH_API_SCOPE"), "API scope to request, e.g. api://<api-app-id>/ssh.login (repeatable)")
+	f.StringSliceVar(apiScopes, "api-scope", splitEnv("SHOOSH_API_SCOPE"), "API scope to request, e.g. api://<api-app-id>/ssh.login (repeatable; defaults to the last one used)")
 	f.BoolVar(jsonOut, "json", false, "print the token response as JSON")
 	f.BoolVar(allowUnbound, "allow-unbound", false, "print the token even if Entra didn't bind it to the key (for diagnosing app setup)")
 }
 
-func requestAndPrint(cmd *cobra.Command, g *globalFlags, s *session.Session, prover *dpop.Prover, scopes []string, jsonOut, allowUnbound bool) error {
+// loadSignedIn loads the saved session and the key, and checks they belong
+// together.
+func loadSignedIn(g *globalFlags) (*session.Session, crypto.Signer, *dpop.Prover, error) {
+	s, err := session.Load(g.sessionPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil, errors.New("not signed in; run 'shoosh login' first")
+	} else if err != nil {
+		return nil, nil, nil, err
+	}
+	key, err := keystore.Load(g.keyPath())
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("load key: %w", err)
+	}
+	prover, err := dpop.NewProver(key)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if prover.Thumbprint() != s.KeyThumbprint {
+		return nil, nil, nil, errors.New("the key has changed since sign-in; run 'shoosh login' again")
+	}
+	return s, key, prover, nil
+}
+
+// fetchToken gets a bound API access token with the saved refresh token, and
+// saves the rotated refresh token. Scopes default to those saved at sign-in.
+func fetchToken(cmd *cobra.Command, g *globalFlags, s *session.Session, prover *dpop.Prover, scopes []string, allowUnbound bool) (*entra.APIToken, error) {
+	if len(scopes) == 0 {
+		scopes = s.APIScopes
+	}
+	if len(scopes) == 0 {
+		return nil, errors.New("--api-scope is required, for example api://<api-app-id>/ssh.login")
+	}
 	scheme, err := entra.ParseScheme(s.Scheme)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cfg := entra.Config{TenantID: s.TenantID, ClientID: s.ClientID, Scheme: scheme, Issuer: s.Issuer}
 	tok, err := entra.RequestAPIToken(cmd.Context(), cfg, prover, s.TokenEndpoint, s.RefreshToken, scopes)
 
-	var notBound *entra.ErrNotBound
-	if tok != nil && tok.RefreshToken != "" {
-		// Keep the rotated refresh token even if the access token is rejected below.
-		s.RefreshToken = tok.RefreshToken
+	if tok != nil {
+		// Keep the rotated refresh token and the scopes, even if the access
+		// token is rejected below.
+		if tok.RefreshToken != "" {
+			s.RefreshToken = tok.RefreshToken
+		}
+		s.APIScopes = scopes
 		if saveErr := s.Save(g.sessionPath()); saveErr != nil {
-			return fmt.Errorf("save rotated refresh token: %w", saveErr)
+			return nil, fmt.Errorf("save rotated refresh token: %w", saveErr)
 		}
 	}
+	var notBound *entra.ErrNotBound
 	switch {
 	case errors.As(err, &notBound):
 		if !allowUnbound {
-			return fmt.Errorf("%w\nCheck that the tenant supports %s for this app, or try --scheme %s. Use --allow-unbound to see the token anyway", err, scheme, otherScheme(scheme))
+			return nil, fmt.Errorf("%w\nCheck that the tenant supports %s for this app, or try --scheme %s. Use --allow-unbound to see the token anyway", err, scheme, otherScheme(scheme))
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %v\n", err)
 	case err != nil:
+		return nil, err
+	}
+	return tok, nil
+}
+
+func requestAndPrint(cmd *cobra.Command, g *globalFlags, s *session.Session, prover *dpop.Prover, scopes []string, jsonOut, allowUnbound bool) error {
+	tok, err := fetchToken(cmd, g, s, prover, scopes, allowUnbound)
+	if err != nil {
 		return err
 	}
 
@@ -241,7 +270,7 @@ func requestAndPrint(cmd *cobra.Command, g *globalFlags, s *session.Session, pro
 		return enc.Encode(tok)
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "Got a %s access token for %s, expires %s\n",
-		tok.TokenType, strings.Join(scopes, " "), tok.ExpiresAt.Local().Format(time.RFC1123))
+		tok.TokenType, strings.Join(s.APIScopes, " "), tok.ExpiresAt.Local().Format(time.RFC1123))
 	_, err = fmt.Fprintln(out, tok.AccessToken)
 	return err
 }
