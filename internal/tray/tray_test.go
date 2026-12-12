@@ -26,9 +26,9 @@ func TestDescribe(t *testing.T) {
 		{"no agent", &agent.Status{State: agent.StateOK, CertExpires: later}, false, KindStopped, "isn't running", false},
 		{"no status yet", nil, true, KindBusy, "Starting", false},
 		{"ok", &agent.Status{State: agent.StateOK, Identity: "dc@example.com", CertExpires: later, NextAttempt: soon},
-			true, KindOK, "valid until 10:00, renews at 09:45", false},
+			true, KindOK, "valid until 10:00 am, renews at 9:45 am", false},
 		{"retrying, still valid", &agent.Status{State: agent.StateRetrying, CertExpires: later, NextAttempt: now.Add(30 * time.Second)},
-			true, KindBusy, "retrying at 09:00", false},
+			true, KindBusy, "retrying at 9:00 am", false},
 		{"retrying, expired", &agent.Status{State: agent.StateRetrying, NextAttempt: now.Add(time.Minute)},
 			true, KindAttention, "No certificate", false},
 		{"sign-in required", &agent.Status{State: agent.StateSignInRequired}, true, KindAttention, "Sign-in required", true},
@@ -183,7 +183,7 @@ func TestDescribePrivileged(t *testing.T) {
 	st := &agent.Status{State: agent.StateOK, Identity: "alice@example.com",
 		CertExpires: now.Add(10 * time.Minute), NextAttempt: now.Add(10 * time.Minute), PrivilegedUntil: now.Add(10 * time.Minute)}
 	v := Describe(st, true, now)
-	if v.Privileged != "Privileged access on until 10:10" || !strings.HasPrefix(v.Tooltip, "shoossh: Privileged access on until 10:10\n") {
+	if v.Privileged != "Privileged access on until 10:10 am (0:10 remaining)" || !strings.HasPrefix(v.Tooltip, "shoossh: Privileged access on until 10:10 am (0:10 remaining)\n") {
 		t.Errorf("on: %q, tooltip %q", v.Privileged, v.Tooltip)
 	}
 	if v := Describe(st, true, now.Add(10*time.Minute)); v.Privileged != "" {
@@ -195,5 +195,33 @@ func TestDescribePrivileged(t *testing.T) {
 	st.PrivilegedUntil = time.Time{}
 	if v := Describe(st, true, now); v.Privileged != "" {
 		t.Errorf("off: %q", v.Privileged)
+	}
+}
+
+func TestClock(t *testing.T) {
+	for in, want := range map[time.Time]string{
+		time.Date(2026, 12, 13, 0, 5, 0, 0, time.Local):   "12:05 am",
+		time.Date(2026, 12, 13, 9, 45, 0, 0, time.Local):  "9:45 am",
+		time.Date(2026, 12, 13, 12, 0, 0, 0, time.Local):  "12:00 pm",
+		time.Date(2026, 12, 13, 23, 40, 0, 0, time.Local): "11:40 pm",
+	} {
+		if got := Clock(in); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRemaining(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		83 * time.Minute:             "1:23",
+		4 * time.Hour:                "4:00",
+		10 * time.Second:             "0:01",
+		82*time.Minute + time.Second: "1:23",
+		0:                            "0:00",
+		-time.Minute:                 "0:00",
+	} {
+		if got := Remaining(d); got != want {
+			t.Errorf("%s: %q, want %q", d, got, want)
+		}
 	}
 }

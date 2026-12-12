@@ -58,7 +58,7 @@ const maxTooltip = 127
 // Describe turns the agent's status into what the tray shows. running says
 // whether an agent is answering; st may be nil before the first status.
 func Describe(st *agent.Status, running bool, now time.Time) View {
-	clock := func(t time.Time) string { return t.Local().Format("15:04") }
+	clock := Clock
 	var v View
 	switch {
 	case !running:
@@ -85,7 +85,8 @@ func Describe(st *agent.Status, running bool, now time.Time) View {
 		v = View{Kind: KindBusy, Headline: "Certificate expired", HeadlineDot: DotBusy, Detail: "Renewing"}
 	}
 	if running && st != nil && v.SignedIn && st.PrivilegedUntil.After(now) {
-		v.Privileged = "Privileged access on until " + clock(st.PrivilegedUntil)
+		v.Privileged = "Privileged access on until " + clock(st.PrivilegedUntil) +
+			" (" + Remaining(st.PrivilegedUntil.Sub(now)) + " remaining)"
 	}
 	tip := "shoossh: " + v.Headline + "\n" + v.Detail
 	if v.Privileged != "" {
@@ -94,6 +95,20 @@ func Describe(st *agent.Status, running bool, now time.Time) View {
 	}
 	v.Tooltip = truncate(tip, maxTooltip)
 	return v
+}
+
+// Clock writes a time of day as the tray and shoossh's messages show it,
+// in local time with am or pm, such as "3:40 pm".
+func Clock(t time.Time) string { return t.Local().Format("3:04 pm") }
+
+// Remaining writes a time left as hours and minutes, such as "1:23",
+// rounded up, so it never shows 0:00 while time is left.
+func Remaining(d time.Duration) string {
+	m := int((d + time.Minute - 1) / time.Minute)
+	if m < 0 {
+		m = 0
+	}
+	return fmt.Sprintf("%d:%02d", m/60, m%60)
 }
 
 func signedIn(st *agent.Status) string {

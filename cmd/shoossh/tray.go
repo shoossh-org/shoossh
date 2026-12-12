@@ -190,7 +190,7 @@ func (t *trayApp) onReady() {
 				} else if d == 0 {
 					t.logger.Printf("privileged access switched off")
 				} else {
-					t.logger.Printf("privileged access asked for until %s", until.Local().Format(time.Kitchen))
+					t.logger.Printf("privileged access asked for until %s", tray.Clock(until))
 				}
 			case <-t.renew.ClickedCh:
 				t.mu.Lock()

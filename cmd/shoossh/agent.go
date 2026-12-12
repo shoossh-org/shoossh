@@ -16,6 +16,7 @@ import (
 	"github.com/shoossh-org/shoossh/internal/entra"
 	"github.com/shoossh-org/shoossh/internal/secret"
 	"github.com/shoossh-org/shoossh/internal/sshcert"
+	"github.com/shoossh-org/shoossh/internal/tray"
 	"github.com/spf13/cobra"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
@@ -181,7 +182,7 @@ func logStatus(logger *log.Logger, s agent.Status, last agent.State) {
 	switch s.State {
 	case agent.StateOK:
 		logger.Printf("certificate for %s renewed, valid until %s; next renewal %s",
-			s.Identity, s.CertExpires.Local().Format(time.Kitchen), s.NextAttempt.Local().Format(time.Kitchen))
+			s.Identity, tray.Clock(s.CertExpires), tray.Clock(s.NextAttempt))
 	case agent.StateSignedOut:
 		// logged when it happens
 	case agent.StateSignInRequired:
@@ -189,7 +190,7 @@ func logStatus(logger *log.Logger, s agent.Status, last agent.State) {
 			logger.Printf("%s. Run 'shoossh login'; the agent will pick it up.", s.LastError)
 		}
 	default:
-		logger.Printf("%s: %s; retrying at %s", s.State, s.LastError, s.NextAttempt.Local().Format(time.Kitchen))
+		logger.Printf("%s: %s; retrying at %s", s.State, s.LastError, tray.Clock(s.NextAttempt))
 	}
 }
 

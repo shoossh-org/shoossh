@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/tray"
 	"github.com/spf13/cobra"
 )
 
@@ -137,7 +138,7 @@ argument it shows whether it's on.`,
 				case err != nil || agent.Ping(st.Socket) != nil:
 					return errNoAgent
 				case !st.PrivilegedUntil.IsZero():
-					fmt.Fprintf(out, "Privileged access is on until %s.\n", st.PrivilegedUntil.Local().Format(time.Kitchen))
+					fmt.Fprintf(out, "Privileged access is on until %s (%s remaining).\n", tray.Clock(st.PrivilegedUntil), tray.Remaining(time.Until(st.PrivilegedUntil)))
 				case holdsRole(st.Roles, privilegedRole()):
 					fmt.Fprintln(out, "Privileged access is off.")
 				default:
@@ -174,7 +175,7 @@ argument it shows whether it's on.`,
 					}
 					return fmt.Errorf("privileged access needs the %s role, and your token doesn't have it; ask your administrator", privilegedRole())
 				}
-				fmt.Fprintf(out, "Privileged access is on until %s.\n", st.PrivilegedUntil.Local().Format(time.Kitchen))
+				fmt.Fprintf(out, "Privileged access is on until %s (%s remaining).\n", tray.Clock(st.PrivilegedUntil), tray.Remaining(time.Until(st.PrivilegedUntil)))
 				return nil
 			}
 			return errors.New("the agent hasn't renewed yet; check with 'shoossh privileged'")
