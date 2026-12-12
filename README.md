@@ -52,7 +52,7 @@ Granting access is what shoossh is for. Nobody can log in to a server until it h
 - **System-wide grants**, managed by the server's administrator, cover any account on the server. They suit access that's decided centrally and rolled out to many servers.
 - **User-managed grants** let users manage access to their own account themselves, just as they can today with `~/.ssh/authorized_keys`. An administrator can turn them off.
 
-On top of any grant, a server can also require an Entra app role, so access can still be withdrawn centrally, and can limit which accounts shoossh may reach at all. [Installing the server](docs/server_installation.md#3-grant-access) shows how to set up both kinds of grant.
+On top of any grant, a server can also require an Entra app role, so access can still be withdrawn centrally, and can limit which accounts shoossh may reach at all. shoossh only ever adds checks: the server's existing `sshd` rules still apply, such as `PermitRootLogin`, `AllowUsers` and `DenyGroups`. If `sshd` doesn't allow root to log in, a shoossh grant doesn't change that. [Installing the server](docs/server_installation.md#3-grant-access) shows how to set up both kinds of grant.
 
 ## What setting it up involves
 
