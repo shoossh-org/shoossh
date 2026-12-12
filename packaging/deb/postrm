@@ -1,0 +1,29 @@
+#!/bin/sh
+# On purge, remove the configuration, cache and logs. The shoossh system user
+# is kept, as Debian packages usually do: files it owned may remain elsewhere.
+set -e
+
+CONF=/etc/shoossh/verifier.conf
+
+case "$1" in
+purge)
+	for ext in '' '~' '%' .bak .ucf-new .ucf-old .ucf-dist; do
+		rm -f "$CONF$ext"
+	done
+	if command -v ucf >/dev/null; then
+		ucf --purge "$CONF"
+	fi
+	if command -v ucfr >/dev/null; then
+		ucfr --purge shoossh-verifier "$CONF"
+	fi
+	rmdir /etc/shoossh 2>/dev/null || true
+	rm -rf /var/cache/shoossh
+	rm -f /var/log/shoossh.log /var/log/shoossh.log.*
+	if [ -e /usr/share/debconf/confmodule ]; then
+		. /usr/share/debconf/confmodule
+		db_purge
+	fi
+	;;
+esac
+
+exit 0

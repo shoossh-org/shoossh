@@ -1,0 +1,78 @@
+Template: shoossh-verifier/tenant
+Type: string
+Description: Entra directory (tenant) ID:
+ shoossh accepts SSH logins backed by access tokens from one Microsoft Entra
+ ID tenant. Enter its directory (tenant) ID, a GUID such as
+ 9258c57c-a883-43a3-92b5-fc7759c2d910. It is shown on the Overview page of
+ Microsoft Entra ID, and of any app registration.
+ .
+ Leave this empty to configure shoossh later with
+ "dpkg-reconfigure shoossh-verifier".
+
+Template: shoossh-verifier/audiences
+Type: string
+Description: API audiences:
+ The audience is the API app registration that shoossh tokens are issued
+ for. Entra names it by its Application ID URI (such as api://shoossh-ssh)
+ in v1 tokens, and by its application ID (a GUID) in v2 tokens. Enter
+ both, separated by spaces, to accept either.
+
+Template: shoossh-verifier/clients
+Type: string
+Default:
+Description: Allowed client application IDs (optional):
+ To accept only tokens obtained by the shoossh client app registration,
+ enter its application (client) ID. Separate several with spaces. Leave
+ this empty to accept tokens issued to any client app.
+
+Template: shoossh-verifier/allow
+Type: string
+Default:
+Description: Who may log in, as which account:
+ Enter rules as <unix-account>=<identity>, separated by commas, for example:
+ .
+   root=oid:00000000-0000-0000-0000-000000000000,
+   alice=alice@example.com, deploy=role:SSH.Deploy
+ .
+ An identity is oid:<object ID> (the most robust, since names can be
+ reassigned), a user name (UPN) such as alice@example.com, or role:<value>
+ for anyone assigned that app role on the API in Entra. Root is an account
+ like any other.
+ .
+ Leave this empty to allow nobody yet.
+
+Template: shoossh-verifier/require_roles
+Type: string
+Default:
+Description: Required app roles (optional):
+ If set, this host refuses any token that holds none of these app roles,
+ whatever the rules above say; it doesn't let anyone in by itself. For
+ example, give production hosts SSH.Prod. Separate several with spaces.
+ Role values are matched exactly, case included.
+
+Template: shoossh-verifier/configure_sshd
+Type: boolean
+Default: true
+Description: Configure sshd to use the shoossh verifier?
+ This adds /etc/ssh/sshd_config.d/shoossh.conf, which makes sshd ask
+ shoossh about SSH certificates, and reloads sshd. Keys in authorized_keys
+ keep working alongside it. sshd's configuration is checked before
+ reloading, and the file is removed again if the check fails.
+ .
+ Choose no to set AuthorizedKeysCommand yourself.
+
+Template: shoossh-verifier/invalid
+Type: error
+Description: Invalid answer
+ ${error}
+
+Template: shoossh-verifier/sshd_not_configured
+Type: note
+Description: sshd was not configured for shoossh
+ ${reason}
+ .
+ To use shoossh, add these lines to sshd's configuration yourself, and
+ reload sshd:
+ .
+   AuthorizedKeysCommand /usr/bin/shoossh verify %u %k %t
+   AuthorizedKeysCommandUser shoossh

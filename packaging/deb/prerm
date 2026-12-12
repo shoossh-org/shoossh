@@ -1,0 +1,22 @@
+#!/bin/sh
+# Before removal, stop sshd asking shoossh about logins.
+set -e
+
+DROPIN=/etc/ssh/sshd_config.d/shoossh.conf
+
+case "$1" in
+remove|deconfigure)
+	if [ -f "$DROPIN" ] && grep -q "^# Managed by shoossh-verifier" "$DROPIN"; then
+		rm -f "$DROPIN"
+		if [ -d /run/systemd/system ]; then
+			if systemctl is-active --quiet ssh.service; then
+				systemctl reload ssh.service || true
+			fi
+		elif [ -x /etc/init.d/ssh ]; then
+			invoke-rc.d ssh reload || true
+		fi
+	fi
+	;;
+esac
+
+exit 0

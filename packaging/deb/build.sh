@@ -1,0 +1,116 @@
+#!/bin/sh
+# Build the shoossh Debian packages:
+#   shoossh            the shoossh program, /usr/bin/shoossh (one per architecture)
+#   shoossh-verifier   sets up an SSH host to accept shoossh logins (architecture all)
+#
+# Usage: packaging/deb/build.sh [architecture...]   (default: this machine's)
+# Needs Go and dpkg-deb; no root. Packages are written to dist/.
+# VERSION overrides the version, which otherwise comes from git.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+top=$(cd "$here/../.." && pwd)
+dist=$top/dist
+cd "$top"
+
+if [ -z "${VERSION:-}" ]; then
+	if tag=$(git describe --tags --exact-match 2>/dev/null); then
+		VERSION=${tag#v}
+	else
+		# Before the first release: 0.1.0~git<date>.<commit>, sorting before 0.1.0.
+		VERSION="0.1.0~git$(git log -1 --format=%cd --date=format:%Y%m%d).$(git rev-parse --short=7 HEAD)"
+		if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+			VERSION="$VERSION.dirty"
+		fi
+	fi
+fi
+[ $# -gt 0 ] || set -- "$(dpkg --print-architecture)"
+
+maintainer="$(git log -1 --format='%an <%ae>')"
+date=$(date -R)
+mkdir -p "$dist"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# docs PACKAGE ROOT: the copyright file and changelog Debian requires.
+docs() {
+	d=$2/usr/share/doc/$1
+	install -d -m 755 "$d"
+	install -m 644 "$here/copyright" "$d/copyright"
+	printf '%s (%s) unstable; urgency=medium\n\n  * Built from %s.\n\n -- %s  %s\n' \
+		"$1" "$VERSION" "$(git rev-parse --short=12 HEAD)" "$maintainer" "$date" |
+		gzip -9n > "$d/changelog.Debian.gz"
+	chmod 644 "$d/changelog.Debian.gz"
+}
+
+for arch in "$@"; do
+	case "$arch" in
+	amd64|arm64|riscv64|ppc64el|s390x) goarch=$arch ;;
+	armhf) goarch=arm; export GOARM=7 ;;
+	i386) goarch=386 ;;
+	*) echo "build.sh: unsupported architecture $arch" >&2; exit 1 ;;
+	esac
+
+	root=$work/shoossh_$arch
+	install -d -m 755 "$root/DEBIAN" "$root/usr/bin"
+	echo "Building shoossh $VERSION for $arch..." >&2
+	CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
+		-ldflags "-s -w -buildid=" -o "$root/usr/bin/shoossh" ./cmd/shoossh
+	chmod 755 "$root/usr/bin/shoossh"
+	docs shoossh "$root"
+	size=$(du -sk --exclude=DEBIAN "$root" | cut -f1)
+	cat > "$root/DEBIAN/control" <<EOF
+Package: shoossh
+Version: $VERSION
+Architecture: $arch
+Maintainer: $maintainer
+Installed-Size: $size
+Section: net
+Priority: optional
+Homepage: https://github.com/shoossh-org/shoosh
+Description: SSH sign-in with proof-of-possession tokens from Microsoft Entra ID
+ shoossh signs you in to Microsoft Entra ID once, keeps short-lived access
+ tokens bound to your key, and presents them to SSH hosts inside SSH
+ certificates, through an SSH agent that renews them automatically. Client
+ and server keep stock OpenSSH.
+ .
+ This package contains the shoossh program, both the client (sign-in,
+ agent, tray) and the host's token verifier. To set up an SSH host to
+ accept shoossh logins, install shoossh-verifier.
+EOF
+	dpkg-deb --root-owner-group -Zxz --build "$root" "$dist/shoossh_${VERSION}_$arch.deb" >/dev/null
+	echo "$dist/shoossh_${VERSION}_$arch.deb"
+done
+
+root=$work/shoossh-verifier
+install -d -m 755 "$root/DEBIAN" "$root/etc/logrotate.d"
+install -m 644 "$here/logrotate" "$root/etc/logrotate.d/shoossh-verifier"
+docs shoossh-verifier "$root"
+for f in config postinst prerm postrm; do
+	install -m 755 "$here/$f" "$root/DEBIAN/$f"
+done
+install -m 644 "$here/templates" "$root/DEBIAN/templates"
+echo /etc/logrotate.d/shoossh-verifier > "$root/DEBIAN/conffiles"
+chmod 644 "$root/DEBIAN/conffiles"
+size=$(du -sk --exclude=DEBIAN "$root" | cut -f1)
+cat > "$root/DEBIAN/control" <<EOF
+Package: shoossh-verifier
+Version: $VERSION
+Architecture: all
+Maintainer: $maintainer
+Installed-Size: $size
+Depends: shoossh (= $VERSION), debconf (>= 0.5) | debconf-2.0, ucf, adduser
+Recommends: openssh-server
+Section: net
+Priority: optional
+Homepage: https://github.com/shoossh-org/shoosh
+Description: SSH host setup for shoossh token logins
+ Sets up an SSH host to accept shoossh logins: SSH certificates carrying
+ Microsoft Entra ID access tokens bound to the user's key. It asks for the
+ Entra tenant, the API, and who may log in as which account (by user,
+ object ID or app role), writes /etc/shoossh/verifier.conf, creates the
+ shoossh system user, and points sshd's AuthorizedKeysCommand at
+ 'shoossh verify'.
+EOF
+dpkg-deb --root-owner-group -Zxz --build "$root" "$dist/shoossh-verifier_${VERSION}_all.deb" >/dev/null
+echo "$dist/shoossh-verifier_${VERSION}_all.deb"

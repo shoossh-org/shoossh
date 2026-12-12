@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: shoossh
+Source: https://github.com/shoossh-org/shoosh
+
+Files: *
+Copyright: 2026 David Cureton
+License: none
+ No licence has been chosen for shoossh yet. Until one is, all rights are
+ reserved by the copyright holder.

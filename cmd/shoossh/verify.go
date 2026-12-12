@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/shoossh-org/shoosh/internal/verify"
@@ -13,7 +14,10 @@ import (
 )
 
 func newVerifyCmd() *cobra.Command {
-	var configPath string
+	var (
+		configPath  string
+		checkConfig bool
+	)
 	cmd := &cobra.Command{
 		Use:   "verify <user> <key> <key-type>",
 		Short: "Check a shoossh SSH certificate (run by sshd as AuthorizedKeysCommand)",
@@ -21,19 +25,30 @@ func newVerifyCmd() *cobra.Command {
 AuthorizedKeysCommand; add to sshd_config:
 
     AuthorizedKeysCommand /usr/local/bin/shoossh verify %u %k %t
-    AuthorizedKeysCommandUser nobody
+    AuthorizedKeysCommandUser shoossh
 
 For a certificate whose Entra token is valid, bound to the certificate's key
 and allowed by the policy to log in as <user>, it prints a cert-authority line
 for sshd. Otherwise it prints nothing. Decisions are logged to stderr and to
-the log file named in the configuration.`,
-		Args: cobra.ExactArgs(3),
+the log file named in the configuration.
+
+With --check-config, it only reads the configuration and reports any error.`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if checkConfig {
+				return cobra.NoArgs(cmd, args)
+			}
+			return cobra.ExactArgs(3)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			user, keyB64, keyType := args[0], args[1], args[2]
 			cfg, err := verify.LoadConfig(configPath)
 			if err != nil {
 				return err
 			}
+			if checkConfig {
+				printConfigSummary(cmd.OutOrStdout(), configPath, cfg)
+				return nil
+			}
+			user, keyB64, keyType := args[0], args[1], args[2]
 			logger := verifyLogger(cmd.ErrOrStderr(), cfg.LogPath)
 
 			res, err := verify.New(cfg).Check(cmd.Context(), user, keyType, keyB64)
@@ -51,7 +66,27 @@ the log file named in the configuration.`,
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", verify.DefaultConfigPath, "verifier configuration file")
+	cmd.Flags().BoolVar(&checkConfig, "check-config", false, "check the configuration file and exit")
 	return cmd
+}
+
+func printConfigSummary(out io.Writer, path string, c *verify.Config) {
+	fmt.Fprintf(out, "%s is valid.\n", path)
+	fmt.Fprintf(out, "  tenant:     %s\n", c.Tenant)
+	fmt.Fprintf(out, "  audiences:  %s\n", strings.Join(c.Audiences, ", "))
+	if len(c.Clients) > 0 {
+		fmt.Fprintf(out, "  clients:    %s\n", strings.Join(c.Clients, ", "))
+	}
+	fmt.Fprintf(out, "  scope:      %s\n", c.Scope)
+	if len(c.RequireRoles) > 0 {
+		fmt.Fprintf(out, "  requires one of the roles: %s\n", strings.Join(c.RequireRoles, ", "))
+	}
+	if len(c.Allow) == 0 {
+		fmt.Fprintln(out, "  allow:      none yet, so nobody can log in with shoossh")
+	}
+	for _, r := range c.Allow {
+		fmt.Fprintf(out, "  allow:      %s as %s\n", r.Identity, r.Principal)
+	}
 }
 
 func verifyLogger(stderr io.Writer, path string) *log.Logger {

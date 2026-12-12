@@ -1,0 +1,172 @@
+#!/bin/sh
+# Set up the shoossh verifier: its user, folders, configuration and sshd.
+set -e
+
+. /usr/share/debconf/confmodule
+
+SHOOSSH=/usr/bin/shoossh
+CONF_DIR=/etc/shoossh
+CONF=$CONF_DIR/verifier.conf
+CACHE=/var/cache/shoossh
+LOG=/var/log/shoossh.log
+SSHD_DIR=/etc/ssh/sshd_config.d
+DROPIN=$SSHD_DIR/shoossh.conf
+MARKER="# Managed by shoossh-verifier"
+
+# write_config FILE: the verifier configuration from the debconf answers.
+write_config() {
+	db_get shoossh-verifier/tenant;        tenant=$RET
+	db_get shoossh-verifier/audiences;     audiences=$RET
+	db_get shoossh-verifier/clients;       clients=$RET
+	db_get shoossh-verifier/allow;         allow=$RET
+	db_get shoossh-verifier/require_roles; roles=$RET
+	{
+		echo "# shoossh verifier configuration, read by 'shoossh verify'."
+		echo "# Written from the answers to 'dpkg-reconfigure shoossh-verifier'."
+		echo "# You may edit it: changes are kept, and loaded as the answers"
+		echo "# when the package is reconfigured. Check it with:"
+		echo "#   shoossh verify --check-config"
+		echo
+		echo "tenant   $tenant"
+		for a in $(echo "$audiences" | tr ',' ' '); do echo "audience $a"; done
+		for c in $(echo "$clients" | tr ',' ' '); do echo "client   $c"; done
+		echo "scope    ssh.login"
+		echo
+		echo "# allow <unix-account> <identity>: oid:<object-id>, a user name, or"
+		echo "# role:<app-role>"
+		echo "$allow" | tr ',' '\n' | while IFS= read -r rule; do
+			rule=$(echo "$rule" | tr -d '[:space:]')
+			if [ -n "$rule" ]; then
+				echo "allow    ${rule%%=*} ${rule#*=}"
+			fi
+		done
+		if [ -n "$roles" ]; then
+			echo
+			echo "# Tokens must hold at least one of these app roles."
+			for r in $(echo "$roles" | tr ',' ' '); do echo "require_role $r"; done
+		fi
+		echo
+		echo "log      $LOG"
+		echo "cache    $CACHE"
+	} > "$1"
+}
+
+reload_sshd() {
+	if [ -d /run/systemd/system ]; then
+		if systemctl is-active --quiet ssh.service; then
+			systemctl reload ssh.service || echo "shoossh-verifier: couldn't reload sshd; reload it yourself." >&2
+		fi
+	elif [ -x /etc/init.d/ssh ]; then
+		invoke-rc.d ssh reload || echo "shoossh-verifier: couldn't reload sshd; reload it yourself." >&2
+	fi
+}
+
+not_configured() {
+	db_subst shoossh-verifier/sshd_not_configured reason "$1"
+	db_input high shoossh-verifier/sshd_not_configured || true
+	db_go || true
+	echo "shoossh-verifier: sshd not configured: $1" >&2
+}
+
+# configure_sshd: add the drop-in, unless sshd already has another
+# AuthorizedKeysCommand. sshd uses the first value it reads, so adding ours
+# could silently replace one in use.
+configure_sshd() {
+	if ! command -v sshd >/dev/null 2>&1 && [ ! -x /usr/sbin/sshd ]; then
+		not_configured "openssh-server isn't installed."
+		return
+	fi
+	if ! grep -Eqs '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' /etc/ssh/sshd_config; then
+		not_configured "/etc/ssh/sshd_config doesn't include $SSHD_DIR/*.conf."
+		return
+	fi
+	if [ ! -f "$DROPIN" ] || ! grep -q "^$MARKER" "$DROPIN"; then
+		existing=$(/usr/sbin/sshd -T 2>/dev/null | awk '$1 == "authorizedkeyscommand" { $1 = ""; sub(/^ /, ""); print }')
+		if [ -n "$existing" ] && [ "$existing" != "none" ]; then
+			not_configured "sshd already has an AuthorizedKeysCommand: $existing"
+			return
+		fi
+		if [ -e "$DROPIN" ]; then
+			not_configured "$DROPIN exists and wasn't written by this package."
+			return
+		fi
+	fi
+
+	mkdir -p "$SSHD_DIR"
+	cat > "$DROPIN.new" <<EOF
+$MARKER: run 'dpkg-reconfigure shoossh-verifier' to change.
+# sshd asks shoossh about SSH certificates; keys in authorized_keys keep working.
+AuthorizedKeysCommand $SHOOSSH verify %u %k %t
+AuthorizedKeysCommandUser shoossh
+EOF
+	chmod 644 "$DROPIN.new"
+	mv "$DROPIN.new" "$DROPIN"
+	if ! out=$(/usr/sbin/sshd -t 2>&1); then
+		rm -f "$DROPIN"
+		not_configured "sshd rejected the configuration: $out"
+		return
+	fi
+	reload_sshd
+}
+
+unconfigure_sshd() {
+	if [ -f "$DROPIN" ] && grep -q "^$MARKER" "$DROPIN"; then
+		rm -f "$DROPIN"
+		reload_sshd
+	fi
+}
+
+case "$1" in
+configure)
+	if ! getent passwd shoossh >/dev/null; then
+		adduser --system --group --home /nonexistent --no-create-home \
+			--gecos "shoossh token verifier" shoossh >/dev/null
+	fi
+
+	install -d -o root -g root -m 755 "$CONF_DIR"
+	install -d -o shoossh -g shoossh -m 750 "$CACHE"
+	if [ ! -e "$LOG" ]; then
+		install -o shoossh -g adm -m 640 /dev/null "$LOG"
+	fi
+
+	db_get shoossh-verifier/tenant
+	if [ -z "$RET" ]; then
+		echo "shoossh-verifier: not configured yet; run 'dpkg-reconfigure shoossh-verifier'." >&2
+		unconfigure_sshd
+		exit 0
+	fi
+
+	new=$(mktemp)
+	trap 'rm -f "$new"' EXIT
+	write_config "$new"
+	if ! problem=$("$SHOOSSH" verify --check-config --config "$new" 2>&1); then
+		echo "shoossh-verifier: the answers don't make a valid configuration, so $CONF was left as it was:" >&2
+		echo "  $problem" >&2
+		echo "Run 'dpkg-reconfigure shoossh-verifier' to fix them." >&2
+		unconfigure_sshd
+		exit 0
+	fi
+	chmod 644 "$new"
+	# ucf keeps an administrator's changes: if the file was edited by hand,
+	# it asks before replacing it.
+	ucf --debconf-ok "$new" "$CONF"
+	ucfr shoossh-verifier "$CONF"
+	chown root:root "$CONF"
+
+	db_get shoossh-verifier/configure_sshd
+	if [ "$RET" = true ]; then
+		configure_sshd
+	else
+		unconfigure_sshd
+	fi
+	;;
+abort-upgrade|abort-remove|abort-deconfigure)
+	;;
+*)
+	echo "postinst called with unknown argument '$1'" >&2
+	exit 1
+	;;
+esac
+
+db_stop
+exit 0

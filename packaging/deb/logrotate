@@ -1,0 +1,10 @@
+/var/log/shoossh.log {
+	weekly
+	rotate 12
+	compress
+	delaycompress
+	missingok
+	notifempty
+	su shoossh adm
+	create 0640 shoossh adm
+}

@@ -29,7 +29,7 @@ Known gaps:
 
 - **Entra doesn't bind the refresh token to the key.** A stolen refresh token can mint tokens for another key. DPAPI stops other users and copied files, but not malware running as you. See [step 3](#3-get-and-renew-the-api-access-token).
 - **Windows testing:** the TPM calls, DPAPI, the named pipe and the tray need a first run on Windows.
-- **Not yet built:** packaging (an installer, or a signed binary), and a way to install the host verifier other than by hand.
+- **Packaging:** Debian packages for the verifier (see [step 4](#trying-it-the-shoossh-sign-in-tool)), built but not yet installed on a real host. Nothing yet for Windows (an installer, or a signed binary) or other Linux distributions. No licence has been chosen yet.
 
 ## Flow
 
@@ -220,7 +220,40 @@ schtasks /Create /SC ONLOGON /TN "shoossh" /TR "\"C:\Program Files\shoossh\shoos
 
 A binary named `shoossh-tray` runs the tray when it's started without a command, as above. The tray also runs on Linux desktops that support StatusNotifierItem, such as KDE, and GNOME with the AppIndicator extension. It isn't built for macOS.
 
-**Step 4: install the verifier on the SSH host.** The verifier is the same binary, run by `sshd` as `shoossh verify %u %k %t`. `sshd` only runs an `AuthorizedKeysCommand` that root owns, so install it root-owned:
+**Step 4: install the verifier on the SSH host.** The verifier is the same binary, run by `sshd` as `shoossh verify %u %k %t`.
+
+*On Debian and Ubuntu*, build the packages and install them on the host:
+
+```
+packaging/deb/build.sh amd64 arm64        # writes dist/*.deb; needs Go and dpkg-deb, not root
+sudo apt install ./dist/shoossh_<version>_amd64.deb ./dist/shoossh-verifier_<version>_all.deb
+```
+
+`shoossh` installs the program as `/usr/bin/shoossh`. `shoossh-verifier` asks for the Entra tenant ID, the API's audiences, optionally the allowed client app IDs, the `allow` rules and any required app roles. It checks each answer and asks again if one is invalid. Then it:
+
+- creates the `shoossh` system user, `/var/cache/shoossh` and `/var/log/shoossh.log` (rotated weekly);
+- writes `/etc/shoossh/verifier.conf`, checked with `shoossh verify --check-config` first. If you edit the file by hand, your changes are kept: a later upgrade asks before replacing them, and reconfiguring starts from what's in the file;
+- adds `/etc/ssh/sshd_config.d/shoossh.conf` and reloads `sshd`, if you agree. It doesn't add it if `sshd` already has another `AuthorizedKeysCommand`, because `sshd` uses only the first one and this would silently replace it. It removes it again if `sshd -t` rejects the result. Removing the package takes it out.
+
+Run `sudo dpkg-reconfigure shoossh-verifier` to change the answers. To set up many hosts without questions, preseed the answers before installing. The `allow` answer is a comma-separated list of `account=identity` rules:
+
+```
+shoossh-verifier shoossh-verifier/tenant string <directory-tenant-id>
+shoossh-verifier shoossh-verifier/audiences string api://shoossh-ssh <api-application-id>
+shoossh-verifier shoossh-verifier/clients string <client-application-id>
+shoossh-verifier shoossh-verifier/allow string root=role:SSH.Admin, alice=alice@example.com
+shoossh-verifier shoossh-verifier/require_roles string SSH.Prod
+shoossh-verifier shoossh-verifier/configure_sshd boolean true
+```
+
+```
+sudo debconf-set-selections answers.txt
+sudo DEBIAN_FRONTEND=noninteractive apt install ./dist/shoossh*.deb
+```
+
+Without a tenant ID, the package installs but configures nothing, and says so. An existing `verifier.conf` takes precedence over preseeded answers. Purging the package removes its configuration, cache and log, but keeps the `shoossh` user, as Debian packages usually do.
+
+*By hand, on other systems:* `sshd` only runs an `AuthorizedKeysCommand` that root owns, so install it root-owned:
 
 ```
 sudo install -o root -g root -m 755 shoossh /usr/local/bin/shoossh
