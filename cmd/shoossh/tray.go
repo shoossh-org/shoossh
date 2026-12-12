@@ -109,17 +109,20 @@ type trayApp struct {
 
 func (t *trayApp) onReady() {
 	systray.SetTitle("shoossh")
+	// The two status lines stay enabled although they do nothing:
+	// Windows draws a disabled item's text grey and greys its picture, so
+	// the coloured dots would lose their colour. A click on one just
+	// closes the menu (nothing reads their ClickedCh, and the library
+	// drops a click no one is waiting for).
 	t.headline = systray.AddMenuItem("shoossh", "")
-	t.headline.Disable()
 	t.detail = systray.AddMenuItem("", "")
-	t.detail.Disable()
 	t.note = systray.AddMenuItem("", "")
 	t.note.Disable()
 	t.note.Hide()
 	systray.AddSeparator()
 	t.signIn = systray.AddMenuItem("Sign in…", "Sign in to Entra again in your browser")
 	t.signOut = systray.AddMenuItem("Sign out", "Forget the sign-in: SSH logins need a new sign-in")
-	t.settingsItem = systray.AddMenuItem("Settings…", "Tenant, app and the accounts to log in as")
+	t.settingsItem = systray.AddMenuItem("Settings…", "Tenant, app and API scope")
 	t.renew = systray.AddMenuItem("Renew now", "Get a new certificate now")
 	systray.AddSeparator()
 	openLog := systray.AddMenuItem("Open log", "Open tray.log")
@@ -175,8 +178,8 @@ func (t *trayApp) onExit() {
 	t.cancel()
 }
 
-// settingsChanged applies saved settings: a new certificate now, for the
-// accounts to log in as, and a redrawn menu.
+// settingsChanged applies saved settings: a renewal now, and a redrawn
+// menu.
 func (t *trayApp) settingsChanged() {
 	t.mu.Lock()
 	if t.renewer != nil {
