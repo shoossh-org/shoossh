@@ -1,0 +1,125 @@
+# shoossh tray: user manual
+
+The shoossh tray app keeps you signed in for SSH. It sits in the notification area on Windows, or your desktop's tray on Linux. It signs you in to Microsoft Entra ID, keeps a short-lived pass up to date in the background, and hands it to your SSH programs when you connect. Most of the time you don't need to touch it: a green icon means you're ready to log in.
+
+This manual covers using the tray. To install it, see [Installing the client](client_installation.md).
+
+## Starting it
+
+- **Windows:** the installer starts the tray straight away, and again every time you log on. It's also in the Start menu as **shoossh**.
+- **Linux:** the `shoossh` package starts it at each desktop login. Until it's set up, it stays quiet in the tray, so it doesn't bother people on the computer who don't use shoossh. Start it by hand with `shoossh tray`.
+
+On Windows only one tray runs at a time, so starting it again does nothing.
+
+## The first time
+
+1. Open **Settings…**. On Windows it opens by itself the first time.
+2. Enter the three values your administrator gave you: the **Directory (tenant) ID**, the **Application (client) ID** and the **API scope**. If your organisation has already set them, they're filled in and can't be changed.
+3. Choose **Save and sign in**. Microsoft's sign-in page opens in your browser. Sign in with your work account, including any MFA.
+4. The browser says *You're signed in*, with the shoossh version, and the icon turns green.
+
+From then on, the tray signs you in by itself each time it starts, often without asking, if your browser is still signed in to Microsoft.
+
+## The icon
+
+| Icon | Meaning |
+|---|---|
+| Green swoosh | Ready: you're signed in and have a current pass |
+| Blue swoosh | Working on it: starting, or a renewal failed but the pass is still valid and it's retrying |
+| Orange **!** | Needs you: sign in again, or renewal keeps failing and the pass has expired |
+| Grey swoosh | Not running, or signed out |
+
+Hover over the icon for a summary. Right-click it, or click it on Linux, for the menu.
+
+## The menu
+
+The top of the menu shows the state, each line with a coloured dot:
+
+- **Who you're signed in as**, such as *Signed in as alice@example.com*.
+- **The pass:** *Certificate valid until 11:40 am, renews at 11:25 am*. The pass lasts about an hour and renews by itself before it runs out.
+- **Privileged access on until 2:15 pm (1:23 remaining)**, with an orange dot, only while you've switched privileged access on (see below).
+- A line saying what's happening, such as *Signing in: finish in your browser*, or what went wrong.
+
+Below that:
+
+| Item | What it does |
+|---|---|
+| **Sign in…** / **Sign in again…** | Opens Microsoft's sign-in page in your browser. Use it after signing out, or when the icon is orange. If nothing is set up yet, it opens Settings first |
+| **Sign out** | Forgets your sign-in straight away. New SSH logins stop working until you sign in again. Sessions already open stay open |
+| **Settings…** | Opens Settings (see below) |
+| **Renew now** | Gets a fresh pass now, rather than waiting. Useful after an administrator changes your roles |
+| **Privileged access** | Only shown if you're allowed privileged access (see below) |
+| **Open log** | Opens the tray's log, `tray.log`, which says what it did and why |
+| **Quit** | Stops the tray. SSH logins with shoossh stop working until it starts again |
+
+## Connecting
+
+With the icon green, connect as usual:
+
+- **ssh** (OpenSSH): `ssh account@server`. On Windows, open a new terminal window after the tray first starts. On Linux, `SSH_AUTH_SOCK` must point at the shoossh agent (see [Installing the client](client_installation.md#connect-1)).
+- **PuTTY and WinSCP** (Windows): they find shoossh the way they find Pageant, with nothing to set up. Close Pageant if it's running.
+
+The server decides which accounts you may use. If a login is refused, ask the server's administrator, or check the server's shoossh log.
+
+## Settings
+
+On Windows, Settings is a window. On Linux it opens as a page in your browser.
+
+- **Directory (tenant) ID**, **Application (client) ID**, **API scope:** where to sign in. Leave a box empty to use the value shown in grey, which comes from the installer or the environment.
+- **Ask before each SSH login:** when shoossh should ask you before it lets a login go ahead (see the next section).
+
+Values your organisation sets are shown but can't be changed. **Save** keeps your changes. **Save and sign in** also signs you in. If something isn't valid, it says what in red, under that box, and nothing is saved. At the bottom are the shoossh version and where your settings are kept.
+
+## Being asked before a login
+
+shoossh can show a pop-up before it signs a login, so nothing logs in as you without your say:
+
+> **shoossh: allow this SSH login?**
+> Log in as root on web1 (SHA256:…).
+> Allow it?
+
+Choose **Yes** to let it go ahead, or **No** to refuse. **No** is the default button, so pressing Enter by accident refuses. If you don't answer within 30 seconds, it's refused.
+
+When it asks depends on **Ask before each SSH login** in Settings:
+
+| Choice | Asks about |
+|---|---|
+| Never | nothing |
+| Only for requests forwarded from a server (the default) | logins a server you're connected to asks for through agent forwarding (`ssh -A`) |
+| For forwarded or unspecified requests | those, and logins from PuTTY, WinSCP and older ssh, which don't say whether they're forwarded |
+| For every login | every login |
+
+**A forwarded request you didn't start is a warning sign:** someone on that server may be using your connection to log in elsewhere as you. Refuse it, and tell your administrator.
+
+On Linux, the pop-up needs a desktop and the `ssh-askpass` program. Without them, logins that need asking are refused.
+
+## Privileged access
+
+Some servers only let you log in to powerful accounts, such as `root`, while you've switched privileged access on. If your organisation allows you this, the menu has **Privileged access**:
+
+1. Choose **Privileged access →** **For 15 minutes**, **For 1 hour** or **For 4 hours**.
+2. The menu shows *Privileged access on until …* with the time left, and the icon's tooltip says so too.
+3. Log in to the server as you need.
+4. When you're done, choose **Privileged access → Switch off**, or let it run out.
+
+It switches itself off when the time is up, when you sign out, or if your organisation removes your permission. Without that permission, the menu item doesn't appear. Your ordinary logins work the same with it on or off.
+
+## Your sign-in and your key
+
+- **Your sign-in isn't saved to disk.** It's kept only in the running tray. After a restart, or after you quit the tray, you sign in again; the tray does that by itself.
+- **Your key never leaves your computer.** On Windows it's made inside the computer's TPM chip, if it has one, and can't be copied off. Servers never see a password or a long-lived key, only a pass that lasts about an hour.
+- **Signing out** stops new logins at once. A pass already handed out expires within the hour.
+
+## When something's wrong
+
+| You see | Try |
+|---|---|
+| Orange icon, *Sign-in required* | **Sign in…** |
+| *Sign-in failed: …* | Check the message; often the browser was closed early. **Sign in…** again |
+| *Sign in… (set up first)* | Open **Settings…** and fill in the three values |
+| Blue icon, *Renewal failed, retrying at …* | Usually a network problem; it retries by itself. Your pass still works until the time shown |
+| Grey icon, *The shoossh agent isn't running* | The tray restarts it by itself. If it stays grey, **Open log** to see why |
+| Login refused although the icon is green | The server hasn't granted you that account, or wants privileged access switched on, or a role you don't have. The server's administrator can see why in its log |
+| A pop-up you didn't expect | Choose **No**. If it says the request was forwarded, tell your administrator |
+
+For anything else, **Open log** shows what the tray did, and [Technical details](technical.md) explains how it all works.

@@ -77,5 +77,6 @@ shoossh is a **working prototype**. The whole flow works with Microsoft Entra ID
 
 - [Registering shoossh with your identity provider](docs/idp_registration.md): the Entra app registration, app roles and Conditional Access.
 - [Installing the client](docs/client_installation.md): the agent and tray app on Windows and Linux.
+- [The shoossh tray](docs/shoossh-tray.md): the user manual for the tray app.
 - [Installing the server](docs/server_installation.md): the Debian packages, grants and troubleshooting.
 - [Technical details](docs/technical.md): the design, the security choices behind it, and every setting.

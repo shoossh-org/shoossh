@@ -3,7 +3,7 @@
 The shoossh client runs on the computer you connect from. It has two parts:
 
 - **The agent**, which signs you in to Microsoft Entra ID, keeps a short-lived pass up to date, and acts as your SSH agent, so `ssh` and PuTTY can use it.
-- **The tray app**, which runs the agent, shows its state, and lets you sign in, sign out and change settings.
+- **The tray app**, which runs the agent, shows its state, and lets you sign in, sign out and change settings. Its [user manual](shoossh-tray.md) explains how to use it.
 
 There is a client for **Windows** and for **Linux**.
 
@@ -205,4 +205,4 @@ On Linux the pop-up is the standard `ssh-askpass` dialog: install the `ssh-askpa
 - **Your sign-in isn't saved to disk.** After you restart the computer, or quit the tray app, you sign in again. The tray app does this by itself when it starts, often without a prompt if your browser is still signed in to Microsoft.
 - **Sign out** in the tray, or `shoossh logout`, ends your sign-in straight away. New SSH logins then need a new sign-in.
 - **Your key stays on your computer.** On Windows it's created in the TPM chip and can't be copied off. On Linux it's a file in `~/.config/shoossh` that only you can read.
-- More detail is in [Technical details](technical.md).
+- How to use the tray is in its [user manual](shoossh-tray.md), and more detail in [Technical details](technical.md).
