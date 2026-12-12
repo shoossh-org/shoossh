@@ -1,0 +1,175 @@
+# Installing the shoossh client
+
+The shoossh client runs on the computer you connect from. It has two parts:
+
+- **The agent**, which signs you in to Microsoft Entra ID, keeps a short-lived pass up to date, and acts as your SSH agent, so `ssh` and PuTTY can use it.
+- **The tray app**, which runs the agent, shows its state, and lets you sign in, sign out and change settings.
+
+There is a client for **Windows** and for **Linux**.
+
+## Before you start
+
+Your administrator gives you three values, from the shoossh app registration in Entra (see [Registering shoossh with your identity provider](idp_registration.md)):
+
+| Setting | Looks like |
+|---|---|
+| Tenant ID | `aaaaaaaa-1111-4111-8111-111111111111` |
+| Client ID | `bbbbbbbb-2222-4222-8222-222222222222` |
+| API scope | `api://bbbbbbbb-2222-4222-8222-222222222222/ssh.login` |
+
+On Windows, your organisation may already have set these for you.
+
+## Windows
+
+### Install
+
+1. Get the installer, `shoossh-<version>-x64.msi`. It's built with `packaging/windows/build.sh`, which needs `wixl` from msitools (`apt install wixl` on Debian).
+2. Run it. It installs for your account only, so it doesn't need administrator rights. The MSI isn't code-signed yet, so Windows SmartScreen warns first; choose **More info**, then **Run anyway**.
+
+The installer:
+
+- puts `shoossh.exe` and `shoossh-tray.exe` in `%LOCALAPPDATA%\Programs\shoossh`;
+- starts the tray app now, and every time you log on to Windows;
+- adds **shoossh** to the Start menu.
+
+### Set up and sign in
+
+The first time the tray app starts, it opens its **Settings** page in your browser. Enter the tenant ID, client ID and API scope, then choose **Save and sign in**. Microsoft's sign-in page opens: sign in with your work account.
+
+The shoossh icon in the notification area turns green when you're signed in and have a current pass. Right-click it to see who you're signed in as, open **Settings…**, **Sign in…** or **Sign out**, or open the log.
+
+### Connect
+
+- **OpenSSH** (`ssh` in Windows Terminal or PowerShell): the tray app points `SSH_AUTH_SOCK` at the agent when it starts. Open a new terminal window, then `ssh <account>@<server>`.
+- **PuTTY and WinSCP:** they find the shoossh agent the way they find Pageant, with no setup. PuTTY needs version 0.78 or later. If Pageant itself is running, close it.
+
+### For administrators: rolling it out
+
+To install with the settings already filled in, pass them to the installer. They become defaults that users can still change:
+
+```
+msiexec /i shoossh-<version>-x64.msi /qn TENANT=<tenant-id> CLIENT_ID=<client-id> API_SCOPE=api://<application-id>/ssh.login
+```
+
+To set values users can't change, use Group Policy or Intune instead. Set the string values `TenantId`, `ClientId` and `ApiScope` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\shoossh`; the Settings page then shows them as read-only.
+
+### Upgrade and remove
+
+Install a newer MSI over the old one: it stops the tray, upgrades, and starts it again, keeping your settings. Removing shoossh, in **Settings → Apps**, keeps your settings folder, `%APPDATA%\shoossh`, and with it your key.
+
+## Linux
+
+### Install
+
+On Debian or Ubuntu, build the packages and install `shoossh`:
+
+```
+packaging/debian/build.sh                  # writes dist/*.deb; needs Go and dpkg-deb
+sudo apt install ./dist/shoossh_<version>_amd64.deb
+```
+
+On other distributions, build it with Go and copy it onto your `PATH`:
+
+```
+go build -o shoossh ./cmd/shoossh
+sudo install -m 755 shoossh /usr/local/bin/shoossh
+```
+
+### On a desktop: the tray app
+
+Start it with:
+
+```
+shoossh tray
+```
+
+It works on desktops that support tray icons through StatusNotifierItem: KDE, and GNOME with the AppIndicator extension. The first time it runs, it opens its **Settings** page in your browser, as on Windows: enter the three values, then **Save and sign in**.
+
+To start it every time you log in, create `~/.config/autostart/shoossh.desktop`:
+
+```
+[Desktop Entry]
+Type=Application
+Name=shoossh
+Exec=shoossh tray
+X-GNOME-Autostart-enabled=true
+```
+
+### Without a desktop
+
+Run the agent on its own, for example as a systemd user service. Create `~/.config/systemd/user/shoossh-agent.service`:
+
+```
+[Unit]
+Description=shoossh agent
+
+[Service]
+ExecStart=/usr/bin/shoossh agent
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Then `systemctl --user enable --now shoossh-agent`. If you installed shoossh in `/usr/local/bin`, change the path.
+
+Then sign in. The sign-in is handed to the running agent:
+
+```
+shoossh login --tenant <tenant-id> --client-id <client-id> --api-scope api://<application-id>/ssh.login
+```
+
+If the browser is on another computer, forward a port to this one and sign in through it:
+
+```
+ssh -L 8400:localhost:8400 <this-computer>     # from the computer with the browser
+shoossh login --no-browser --redirect-port 8400 ...
+```
+
+`shoossh login` prints a link: open it in that browser.
+
+### Settings
+
+Instead of the Settings page or command-line options, the three values can come from:
+
+- environment variables: `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID` and `SHOOSSH_API_SCOPE`;
+- `/etc/shoossh/client.json`, for every user of the computer, set by an administrator. Users can't change these values:
+
+```json
+{
+  "tenant_id": "<tenant-id>",
+  "client_id": "<client-id>",
+  "api_scope": "api://<application-id>/ssh.login"
+}
+```
+
+### Connect
+
+Point `ssh` at the agent. Add this to `~/.profile` or your shell's startup file:
+
+```
+export SSH_AUTH_SOCK=~/.config/shoossh/agent.sock
+```
+
+Then `ssh <account>@<server>`.
+
+## Check that it works
+
+```
+shoossh status
+```
+
+This shows who you're signed in as, the agent's state and when the pass is renewed. It also shows your **identity**, the line a server needs in order to grant you access:
+
+```
+Identity:       <tenant-id>:<object-id> you@example.com
+```
+
+Send that line to the server's administrator, or add it to an account's `~/.shoossh/authorized_identities` yourself (see [Granting access](../README.md#granting-access)). Until a server has a grant for you, it refuses your logins.
+
+## Good to know
+
+- **Your sign-in isn't saved to disk.** After you restart the computer, or quit the tray app, you sign in again. The tray app does this by itself when it starts, often without a prompt if your browser is still signed in to Microsoft.
+- **Sign out** in the tray, or `shoossh logout`, ends your sign-in straight away. New SSH logins then need a new sign-in.
+- **Your key stays on your computer.** On Windows it's created in the TPM chip and can't be copied off. On Linux it's a file in `~/.config/shoossh` that only you can read.
+- More detail is in [Technical details](technical.md).

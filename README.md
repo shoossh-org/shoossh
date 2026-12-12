@@ -32,15 +32,16 @@ Your organisation already manages people in Microsoft Entra ID, with MFA, Condit
 - **Central control.** Disable an account, or remove an Entra app role, and new logins stop within the hour, on every server. Roles can be time-limited with Privileged Identity Management.
 - **Explicit access.** Each server lists exactly which people may log in as which accounts, by their permanent Entra identity rather than a name that could be reused. Logging in as `root` works like any other account, if it's granted.
 - **A clear record.** Every login is logged with the person's identity and where they came from, even when several people share `root`. The session knows who logged in, too.
-- **Nothing new to learn.** Both ends use standard OpenSSH. Users keep typing `ssh root@server`, and PuTTY and WinSCP work as before.
+- **Windows and Linux clients.** The shoossh agent runs on both. It hands your SSH client the current pass and signs each login, so users keep typing `ssh root@server`.
+- **Nothing new to learn.** Both ends use standard OpenSSH, and PuTTY and WinSCP work as before on Windows.
 
 ## How it works, briefly
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 40, "rankSpacing": 70}}}%%
 flowchart LR
-    subgraph PC["Your computer"]
-        T("shoossh tray app<br/>key held in the TPM")
+    subgraph PC["Your Windows or Linux computer"]
+        T("shoossh agent and tray app<br/>holds the key")
         C("ssh, PuTTY, WinSCP")
     end
     E(["Microsoft Entra ID<br/>sign-in, MFA, roles"])
@@ -68,7 +69,7 @@ flowchart LR
     linkStyle 5 stroke:#d99a2b,stroke-width:3px
 ```
 
-1. **On your computer**, the shoossh tray app signs you in to Microsoft once, and keeps a short-lived pass from Entra up to date in the background. It's tied to a key that never leaves your computer.
+1. **On your computer**, Windows or Linux, the shoossh agent signs you in to Microsoft once, and keeps a short-lived pass from Entra up to date in the background. It's tied to a key that never leaves your computer.
 2. **When you connect**, your SSH client presents that pass to the server, and proves it holds the key.
 3. **On the server**, shoossh checks the pass with Microsoft's published keys and checks the server's list of who may log in as which account. Then OpenSSH lets you in, or doesn't.
 
@@ -121,8 +122,12 @@ Removing a role in Entra takes effect on every server within the hour. The user 
 
 ## What setting it up involves
 
-- **In Entra:** one app registration, which shoossh signs in with and which exposes the API your servers accept.
-- **On each Windows computer:** install the MSI. It needs no administrator rights, and settings can be pushed by Group Policy or Intune.
+Step-by-step guides: [Registering shoossh with Entra](docs/idp_registration.md), [Installing the client](docs/client_installation.md) on Windows and Linux, and [Installing the server](docs/server_installation.md) on Debian and Ubuntu.
+
+
+- **In Entra:** one app registration, which shoossh signs in with and which exposes the API your servers accept. See [Registering shoossh](docs/idp_registration.md).
+- **On each Windows computer:** install the MSI. It needs no administrator rights, and settings can be pushed by Group Policy or Intune. The tray app starts the agent at logon, for OpenSSH, PuTTY and WinSCP, and keeps the key in the TPM.
+- **On each Linux computer:** install the `shoossh` package. On a desktop, the tray app runs the agent. KDE is supported, and GNOME is supported with the AppIndicator extension. Without a desktop, run `shoossh agent` on its own. Point `SSH_AUTH_SOCK` at the agent, and `ssh` uses it.
 - **On each Linux server:** install the Debian package, which asks a few questions and configures `sshd`. A test package can run shoossh on a separate port first, so you can't lock yourself out.
 - **Grant access:** server-wide, per account, or both, as described in [Granting access](#granting-access).
 - **Close the side door:** `sshd` still accepts keys in `authorized_keys` unless you turn them off. Once shoossh works, the package can do that, with a login banner telling people why their key isn't accepted.
@@ -133,4 +138,7 @@ shoossh is a **working prototype**. The whole flow works against a real Entra te
 
 ## Learn more
 
-The [technical details](docs/technical.md) cover the design, the security choices behind it, and full setup steps for Entra, Windows and Linux.
+- [Registering shoossh with your identity provider](docs/idp_registration.md): the Entra app registration, app roles and Conditional Access.
+- [Installing the client](docs/client_installation.md): the agent and tray app on Windows and Linux.
+- [Installing the server](docs/server_installation.md): the Debian packages, grants and troubleshooting.
+- [Technical details](docs/technical.md): the design, the security choices behind it, and every setting.

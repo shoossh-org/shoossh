@@ -1,6 +1,6 @@
 # shoossh: technical details
 
-This page covers how shoossh works and how to set it up. For what shoossh is for, start with the [project overview](../README.md).
+This page covers how shoossh works and how to set it up. For what shoossh is for, start with the [project overview](../README.md). For step-by-step setup, see [Registering shoossh with your identity provider](idp_registration.md), [Installing the client](client_installation.md) and [Installing the server](server_installation.md).
 
 **SSH sign-in with short-lived, proof-of-possession access tokens, backed by a TPM key on Windows.**
 
