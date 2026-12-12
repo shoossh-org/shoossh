@@ -80,7 +80,7 @@ The thick arrow is the only trust in the system. Servers fetch Entra's public si
 Granting access is what shoossh is for. Nobody can log in to a server until it has a grant for them. A grant names one person, by their permanent Entra identity, and the account they may use. Grants come in two kinds:
 
 - **System-wide grants**, managed by the server's administrator, cover any account on the server. They suit access that's decided centrally and rolled out to many servers.
-- **User-managed grants**, managed by each account's owner, cover just that account, much like `authorized_keys`. They let people share their own account without asking an administrator. An administrator can turn them off.
+- **User-managed grants** let users manage access to their own account themselves, just as they can today with `~/.ssh/authorized_keys`. An administrator can turn them off.
 
 On top of any grant, a server can also require an Entra app role, so access can still be withdrawn centrally, and can limit which accounts shoossh may reach at all. [Installing the server](docs/server_installation.md#3-grant-access) shows how to set up both kinds of grant.
 
