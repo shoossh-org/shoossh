@@ -1,0 +1,260 @@
+// Package verify checks a shoossh SSH certificate for sshd's
+// AuthorizedKeysCommand.
+//
+// sshd runs the verifier with the requested user (%u), the offered key (%k)
+// and its type (%t). For a valid shoossh certificate whose token allows that
+// user, the verifier prints one authorized_keys line:
+//
+//	cert-authority,principals="<user>" <certificate's own key>
+//
+// sshd then checks the certificate's signature, validity and principals, and
+// the client's login signature, which proves possession of the key for this
+// connection. For anything else the verifier prints nothing, so sshd moves on
+// to its other ways of authenticating.
+package verify
+
+import (
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/shoossh-org/shoosh/internal/dpop"
+	"github.com/shoossh-org/shoosh/internal/sshcert"
+	"golang.org/x/crypto/ssh"
+)
+
+// leeway allows for clock differences between the host and Entra.
+const leeway = 2 * time.Minute
+
+// ErrNotShoossh means the key isn't a shoossh certificate. It isn't a failed
+// login: sshd should simply try its other key sources.
+var ErrNotShoossh = errors.New("not a shoossh certificate")
+
+// Verifier checks certificates against a configuration.
+type Verifier struct {
+	Config *Config
+	Keys   *KeySource
+	Now    func() time.Time
+}
+
+// New returns a Verifier for cfg.
+func New(cfg *Config) *Verifier {
+	return &Verifier{Config: cfg, Keys: &KeySource{URI: cfg.JWKSURI, CacheDir: cfg.CacheDir}}
+}
+
+// Result describes a successful check.
+type Result struct {
+	// Line is the authorized_keys line for sshd.
+	Line     string
+	User     string
+	Identity string // the token's user, for logs
+	OID      string
+	Expires  time.Time
+}
+
+// Claims are the access token claims the verifier uses. Entra v1 and v2
+// tokens name some of them differently.
+type Claims struct {
+	Issuer            string          `json:"iss"`
+	Audience          json.RawMessage `json:"aud"`
+	Expiry            int64           `json:"exp"`
+	NotBefore         int64           `json:"nbf"`
+	TenantID          string          `json:"tid"`
+	ObjectID          string          `json:"oid"`
+	Scope             string          `json:"scp"`
+	AuthorizedParty   string          `json:"azp"`   // v2: client app ID
+	AppID             string          `json:"appid"` // v1: client app ID
+	UPN               string          `json:"upn"`
+	PreferredUsername string          `json:"preferred_username"`
+	UniqueName        string          `json:"unique_name"`
+	Cnf               *struct {
+		KID string `json:"kid"` // Entra SHR
+		JKT string `json:"jkt"` // DPoP
+	} `json:"cnf"`
+}
+
+// Check verifies the certificate offered for user. keyType and keyB64 are
+// sshd's %t and %k.
+func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Result, error) {
+	if !strings.HasSuffix(keyType, "-cert-v01@openssh.com") {
+		return nil, ErrNotShoossh
+	}
+	if !validPrincipal(user) {
+		return nil, fmt.Errorf("invalid user name %q", user)
+	}
+	blob, err := base64.StdEncoding.DecodeString(keyB64)
+	if err != nil {
+		return nil, fmt.Errorf("decode key: %w", err)
+	}
+	pub, err := ssh.ParsePublicKey(blob)
+	if err != nil {
+		return nil, fmt.Errorf("parse key: %w", err)
+	}
+	cert, ok := pub.(*ssh.Certificate)
+	if !ok || cert.Type() != keyType {
+		return nil, ErrNotShoossh
+	}
+	token, err := sshcert.Token(cert)
+	if err != nil {
+		return nil, ErrNotShoossh
+	}
+
+	claims, err := v.verifyToken(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+
+	// The token must be bound to the certificate's key.
+	thumb, err := keyThumbprint(cert.Key)
+	if err != nil {
+		return nil, err
+	}
+	if claims.Cnf == nil || (claims.Cnf.KID != thumb && claims.Cnf.JKT != thumb) {
+		return nil, errors.New("token is not bound to the certificate's key (cnf mismatch)")
+	}
+
+	identity := firstNonEmpty(claims.UPN, claims.PreferredUsername, claims.UniqueName, claims.ObjectID)
+	if !v.allowed(user, claims) {
+		return nil, fmt.Errorf("policy does not allow %s to log in as %s", identity, user)
+	}
+	keyLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert.Key)))
+	return &Result{
+		Line:     fmt.Sprintf("cert-authority,principals=%q %s", user, keyLine),
+		User:     user,
+		Identity: identity,
+		OID:      claims.ObjectID,
+		Expires:  time.Unix(claims.Expiry, 0),
+	}, nil
+}
+
+func (v *Verifier) verifyToken(ctx context.Context, token string) (*Claims, error) {
+	jws, err := jose.ParseSigned(token, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		return nil, fmt.Errorf("parse token: %w", err)
+	}
+	if len(jws.Signatures) != 1 {
+		return nil, errors.New("token must have exactly one signature")
+	}
+	kid := jws.Signatures[0].Header.KeyID
+	if kid == "" {
+		return nil, errors.New("token has no kid")
+	}
+	key, err := v.Keys.Key(ctx, kid)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := jws.Verify(key)
+	if err != nil {
+		return nil, fmt.Errorf("token signature: %w", err)
+	}
+	var c Claims
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return nil, fmt.Errorf("token claims: %w", err)
+	}
+
+	cfg := v.Config
+	now := v.now()
+	switch {
+	case !slices.Contains(cfg.Issuers, c.Issuer):
+		return nil, fmt.Errorf("token issuer %q is not trusted", c.Issuer)
+	case !strings.EqualFold(c.TenantID, cfg.Tenant):
+		return nil, fmt.Errorf("token is from tenant %q", c.TenantID)
+	case c.Expiry == 0 || now.After(time.Unix(c.Expiry, 0).Add(leeway)):
+		return nil, errors.New("token has expired")
+	case c.NotBefore != 0 && now.Add(leeway).Before(time.Unix(c.NotBefore, 0)):
+		return nil, errors.New("token is not valid yet")
+	}
+	if !audienceMatches(c.Audience, cfg.Audiences) {
+		return nil, fmt.Errorf("token audience %s is not accepted", string(c.Audience))
+	}
+	if !slices.Contains(strings.Fields(c.Scope), cfg.Scope) {
+		return nil, fmt.Errorf("token lacks the %s scope (has %q)", cfg.Scope, c.Scope)
+	}
+	if len(cfg.Clients) > 0 {
+		client := firstNonEmpty(c.AuthorizedParty, c.AppID)
+		if !slices.ContainsFunc(cfg.Clients, func(id string) bool { return strings.EqualFold(id, client) }) {
+			return nil, fmt.Errorf("token was issued to client %q, which is not allowed", client)
+		}
+	}
+	return &c, nil
+}
+
+func (v *Verifier) allowed(user string, c *Claims) bool {
+	for _, r := range v.Config.Allow {
+		if r.Principal != user {
+			continue
+		}
+		if oid, ok := strings.CutPrefix(r.Identity, "oid:"); ok {
+			if c.ObjectID != "" && strings.EqualFold(oid, c.ObjectID) {
+				return true
+			}
+			continue
+		}
+		for _, name := range []string{c.UPN, c.PreferredUsername, c.UniqueName} {
+			if name != "" && strings.EqualFold(name, r.Identity) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// audienceMatches accepts aud as a string or an array of strings.
+func audienceMatches(raw json.RawMessage, accepted []string) bool {
+	var auds []string
+	var one string
+	if err := json.Unmarshal(raw, &one); err == nil {
+		auds = []string{one}
+	} else if err := json.Unmarshal(raw, &auds); err != nil {
+		return false
+	}
+	for _, a := range auds {
+		if slices.Contains(accepted, a) {
+			return true
+		}
+	}
+	return false
+}
+
+// keyThumbprint returns the RFC 7638 JWK thumbprint of an SSH public key: the
+// value cnf.kid or cnf.jkt names.
+func keyThumbprint(k ssh.PublicKey) (string, error) {
+	cpk, ok := k.(ssh.CryptoPublicKey)
+	if !ok {
+		return "", fmt.Errorf("unsupported key type %s", k.Type())
+	}
+	var pub crypto.PublicKey
+	switch key := cpk.CryptoPublicKey().(type) {
+	case *ecdsa.PublicKey, ed25519.PublicKey, *rsa.PublicKey:
+		pub = key
+	default:
+		return "", fmt.Errorf("unsupported key type %s", k.Type())
+	}
+	return dpop.Thumbprint(&jose.JSONWebKey{Key: pub})
+}
+
+func firstNonEmpty(s ...string) string {
+	for _, v := range s {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (v *Verifier) now() time.Time {
+	if v.Now != nil {
+		return v.Now()
+	}
+	return time.Now()
+}

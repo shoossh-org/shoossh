@@ -45,7 +45,7 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().StringVar(&g.dir, "dir", defaultDir(), "directory for the key and session files")
-	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newStatusCmd(g))
+	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newStatusCmd(g), newVerifyCmd())
 	return root
 }
 

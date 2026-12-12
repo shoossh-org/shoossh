@@ -9,7 +9,7 @@ Client and server both keep stock OpenSSH. shoosh adds two components:
 - **A TPM-aware Windows SSH agent**
 - **A server-side token verifier**
 
-> **Status:** design stage. This README describes the proposed system.
+> **Status:** working prototype. `shoosh` signs in to Entra, gets key-bound access tokens, issues SSH certificates and verifies them on the host. The TPM key, the Windows agent and protected refresh-token storage are still to come.
 
 ## Flow
 
@@ -158,6 +158,42 @@ shoosh ssh-cert --principal <unix-user>
 The certificate is signed by the shoossh key itself, and carries the access token in a `pop-token@shoossh.org` extension. It expires when the token does, after about an hour, so run the command again for a new one. `ssh -i ~/.ssh/id_shoossh <unix-user>@<host>` presents it, but a host only accepts it once the token verifier is installed there.
 
 shoosh remembers the API scope from the last `login` or `token`, so `--api-scope` can usually be left out.
+
+**Step 4: install the verifier on the SSH host.** The verifier is the same binary, run by `sshd` as `shoosh verify %u %k %t`. `sshd` only runs an `AuthorizedKeysCommand` that root owns, so install it root-owned:
+
+```
+sudo install -o root -g root -m 755 shoosh /usr/local/bin/shoosh
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin shoossh
+sudo install -d -o shoossh -m 750 /var/cache/shoossh
+sudo install -d -m 755 /etc/shoossh
+sudo install -o shoossh -m 640 /dev/null /var/log/shoossh.log
+```
+
+Create `/etc/shoossh/verifier.conf`:
+
+```
+tenant   <directory-tenant-id>
+audience api://shoosh-ssh                  # the API's Application ID URI (v1 tokens)
+audience <api-application-id>              # the API's application ID (v2 tokens)
+client   <client-application-id>           # optional: only accept tokens issued to shoossh
+scope    ssh.login                         # the default
+
+# allow <unix-user> <identity>: identity is oid:<object-id> or a user name (UPN)
+allow    root   oid:<your-object-id>
+allow    alice  alice@example.com
+
+log      /var/log/shoossh.log
+cache    /var/cache/shoossh
+```
+
+Then add to `/etc/ssh/sshd_config` and reload `sshd`:
+
+```
+AuthorizedKeysCommand /usr/local/bin/shoosh verify %u %k %t
+AuthorizedKeysCommandUser shoossh
+```
+
+For each login, the verifier checks the token's Entra signature, issuer, tenant, audience, expiry and `ssh.login` scope. It also checks that the token is bound to the certificate's key, and that the policy allows the user to log in as the requested account. If all of that passes, it answers `sshd` with `cert-authority,principals="<user>" <certificate key>`. `sshd` then checks the certificate and the login signature itself. Keys that aren't shoossh certificates get no answer, so `authorized_keys` keeps working alongside it. Each decision is logged as `ALLOW` or `DENY` with the reason. Logging in as root needs nothing special: it's an `allow` line like any other, and `sshd`'s default `PermitRootLogin prohibit-password` already permits certificate logins.
 
 **Proof-of-possession schemes.** `--scheme shr` (the default) uses Entra's signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. `--scheme dpop` uses standard DPoP (RFC 9449), which Entra ignored in testing. shoosh checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, shoosh refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
 
