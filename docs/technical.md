@@ -30,7 +30,7 @@ Both are one command-line program, `shoossh`.
 Known gaps:
 
 - **Entra doesn't bind the refresh token to the key.** A stolen refresh token can mint tokens for another key. Keeping it only in the agent's memory means there's no file to copy, but malware running as you can still ask the agent for access tokens. See [step 3](#3-get-and-renew-the-api-access-token).
-- **`authorized_keys` still works alongside shoossh.** `sshd` checks `~/.ssh/authorized_keys` before it asks the verifier, so a key there logs in without shoossh's grants, roles or log. To make shoossh the only way in, set `AuthorizedKeysFile none`.
+- **`authorized_keys` still works alongside shoossh.** `sshd` checks `~/.ssh/authorized_keys` before it asks the verifier, so a key there logs in without shoossh's grants, roles or log. To make shoossh the only way in, set `AuthorizedKeysFile none`: the `shoossh-verifier` package offers to (see [step 4](#trying-it-the-shoossh-sign-in-tool)), but by default leaves `authorized_keys` on.
 - **Packaging:** Debian packages for the verifier (see [step 4](#trying-it-the-shoossh-sign-in-tool)), and an unsigned Windows MSI. Nothing yet for other Linux distributions, and no code signing. No licence has been chosen yet.
 
 ## Flow
@@ -83,7 +83,7 @@ sequenceDiagram
 
 ## How it works
 
-The identity provider is Microsoft Entra ID. The agent is registered in Entra as a public client, so it holds no client secret. The SSH hosts accept tokens for a separate API app registration that exposes an `ssh.login` scope.
+The identity provider is Microsoft Entra ID. shoossh uses one app registration, which does two jobs: it's the public client the agent signs in with, so there's no client secret, and it exposes the API, with an `ssh.login` scope, that SSH hosts accept tokens for.
 
 ### 1. Create the key
 
@@ -146,7 +146,7 @@ The agent gives the SSH client a certificate that contains the current PoP acces
 3. checks that the key thumbprint in the token's `cnf` claim (`cnf.kid` for SHR) matches the certificate's public key
 4. checks that the user, named by tenant ID (`tid`) and object ID (`oid`), has been granted a login as the requested Unix account
 
-For the issuer and audience to look like this, the API app registration must issue v2 access tokens: set `api.requestedAccessTokenVersion` to `2` in its manifest (`accessTokenAcceptedVersion` in the older manifest format). Without it, Entra issues v1 tokens, with issuer `https://sts.windows.net/<tenant-id>/` and the Application ID URI as the audience.
+For the issuer and audience to look like this, the app registration must issue v2 access tokens: set `api.requestedAccessTokenVersion` to `2` in its manifest (`accessTokenAcceptedVersion` in the older manifest format). Without it, Entra issues v1 tokens, with issuer `https://sts.windows.net/<tenant-id>/` and the Application ID URI as the audience.
 
 OpenSSH then checks the normal login signature, which proves possession of that same key for this specific connection.
 ([opkssh](https://github.com/openpubkey/opkssh) is prior art for this approach.)
@@ -161,10 +161,12 @@ go build ./cmd/shoossh
 
 `shoossh` keeps its key, session and logs in `~/.config/shoossh` (`%AppData%\shoossh` on Windows), or in `--dir` / `SHOOSSH_DIR`. The tenant, client ID, API scope, scheme and key store can be given as `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID`, `SHOOSSH_API_SCOPE`, `SHOOSSH_SCHEME` and `SHOOSSH_KEY_STORE` instead of flags. Before the rename, the command was `shoosh`: its settings folder moves to the new name the first time `shoossh` runs, so you stay signed in, and the old `SHOOSH_*` variable names still work.
 
-**Entra app registrations.** You need two:
+**Entra app registration.** One app registration does both jobs:
 
-1. **The API.** In its *Expose an API* page, set an Application ID URI (for example `api://shoossh-ssh`) and add a scope named `ssh.login`.
-2. **The client.** Add a *Mobile and desktop applications* platform with the redirect URI `http://localhost/login-callback`. Entra ignores the port of a `localhost` redirect URI, so `shoossh login` can use any free port: it lets the system pick one each time. Set *Allow public client flows* to **Yes**. Under *API permissions*, add the API's `ssh.login` scope.
+1. **The API.** In its *Expose an API* page, set an Application ID URI (the suggested `api://<application-id>`, or a name such as `api://shoossh-ssh`) and add a scope named `ssh.login`.
+2. **The client.** Add a *Mobile and desktop applications* platform with the redirect URI `http://localhost/login-callback`. Entra ignores the port of a `localhost` redirect URI, so `shoossh login` can use any free port: it lets the system pick one each time. Set *Allow public client flows* to **Yes**. Under *API permissions*, add its own `ssh.login` scope, from *My APIs*.
+
+The client ID shoossh signs in with is then the same application ID that hosts accept as an audience. A separate registration for the client also works, if you'd rather keep them apart.
 
 **Step 1: start the agent and sign in.** The refresh token is kept only in the agent's memory, so start the agent first: the tray app (see below), or `shoossh agent` in another terminal. Then sign in. This opens the browser, saves the key and the sign-in details under your user config directory, and hands the refresh token to the agent:
 
@@ -257,16 +259,17 @@ A binary named `shoossh-tray` runs the tray when it's started without a command,
 *On Debian and Ubuntu*, build the packages and install them on the host:
 
 ```
-packaging/deb/build.sh amd64 arm64        # writes dist/*.deb; needs Go and dpkg-deb, not root
+packaging/debian/build.sh amd64 arm64        # writes dist/*.deb; needs Go and dpkg-deb, not root
 sudo apt install ./dist/shoossh_<version>_amd64.deb ./dist/shoossh-verifier_<version>_all.deb
 ```
 
-`shoossh` installs the program as `/usr/bin/shoossh`. `shoossh-verifier` asks about the host: the Entra tenant ID, the API's audiences, optionally the allowed client app IDs, any required app roles, the role that relaxes the UPN check, the login group, and the role privileged accounts need. It doesn't ask who may log in: that's up to each account's `~/.shoossh/authorized_identities` (see below), or `allow` lines you add to `verifier.conf` yourself. It checks each answer and asks again if one is invalid. Then it:
+`shoossh` installs the program as `/usr/bin/shoossh`. `shoossh-verifier` asks about the host: the Entra tenant ID, the API's audiences, optionally the allowed client app IDs, any required app roles, the role that relaxes the UPN check, the login group, the role privileged accounts need, and whether to keep accepting keys in `authorized_keys`. It doesn't ask who may log in: that's up to each account's `~/.shoossh/authorized_identities` (see below), or `allow` lines you add to `verifier.conf` yourself. It checks each answer and asks again if one is invalid. Then it:
 
 - creates the `shoossh` system user, the `shoossh-users` group, `/var/cache/shoossh` and `/var/log/shoossh.log` (rotated weekly);
 - installs `/etc/sudoers.d/shoossh`, which lets the verifier run the small `read-identities` helper as root, for users' `authorized_identities` files (see below);
 - writes `/etc/shoossh/verifier.conf`, checked with `shoossh verify --check-config` first. If the check fails, for example because of an `allow` line in an old format, it leaves the file as it was and says which line to fix. If you edit the file by hand, your changes are kept: a later upgrade asks before replacing them, and reconfiguring starts from what's in the file;
 - adds `/etc/ssh/sshd_config.d/shoossh.conf` (the `AuthorizedKeysCommand`, and `PermitUserEnvironment` for the `SHOOSSH_*` variables) and reloads `sshd`, if you agree. It doesn't add it if `sshd` already has another `AuthorizedKeysCommand`, because `sshd` uses only the first one and this would silently replace it. It removes it again if `sshd -t` rejects the result. Removing the package takes it out.
+- if you choose not to keep `authorized_keys`, adds `AuthorizedKeysFile none` to that file, for every account including root, so shoossh is the only way to log in with a key. `sshd` checks `authorized_keys` before it asks shoossh, so while it's on, a key there gets in without Entra, grants, roles or a log entry. It also adds a login `Banner` saying keys in `authorized_keys` aren't used here, because `sshd` can't explain a refused key itself: the banner is the only text a client sees before logging in. The text is in `/etc/shoossh/sshd-banner`, which you can edit; a banner `sshd` already shows is kept instead. `sshd` uses the first `AuthorizedKeysFile` it reads, so the package checks with `sshd -T` afterwards and says so if another setting still wins. Passwords and other login methods aren't changed. Test shoossh logins first, for example with `shoossh-sshd-test` below, so you don't lock yourself out.
 
 Run `sudo dpkg-reconfigure shoossh-verifier` to change the answers; `allow` lines already in `verifier.conf` are kept. To set up many hosts without questions, preseed the answers before installing:
 
@@ -279,6 +282,7 @@ shoossh-verifier shoossh-verifier/upn_change_roles string SSH.UPNChange
 shoossh-verifier shoossh-verifier/login_groups string shoossh-users
 shoossh-verifier shoossh-verifier/privileged_roles string SSH.Privileged
 shoossh-verifier shoossh-verifier/configure_sshd boolean true
+shoossh-verifier shoossh-verifier/authorized_keys boolean false
 ```
 
 ```
@@ -335,12 +339,12 @@ log      /var/log/shoossh.log
 cache    /var/cache/shoossh
 ```
 
-For users' own `authorized_identities` files, install the helper and the sudo rule (from `packaging/deb/sudoers`; check it with `visudo -cf` first):
+For users' own `authorized_identities` files, install the helper and the sudo rule (from `packaging/debian/sudoers`; check it with `visudo -cf` first):
 
 ```
 go build -o read-identities ./cmd/shoossh-read-identities
 sudo install -D -o root -g root -m 755 read-identities /usr/libexec/shoossh/read-identities
-sudo install -o root -g root -m 440 packaging/deb/sudoers /etc/sudoers.d/shoossh
+sudo install -o root -g root -m 440 packaging/debian/sudoers /etc/sudoers.d/shoossh
 ```
 
 Then add to `/etc/ssh/sshd_config` and reload `sshd`:
@@ -353,7 +357,7 @@ PermitUserEnvironment SHOOSSH_TID,SHOOSSH_OID,SHOOSSH_UPN,SHOOSSH_GRANT,SHOOSSH_
 
 `--connection %C` is optional: it lets the log say where each login came from, as `from=<address>:<port>`. The last line is optional too: it lets the session know who logged in (see below).
 
-For each login, the verifier checks the token's Entra signature, issuer, tenant, audience, expiry and `ssh.login` scope. It also checks that the token is bound to the certificate's key, and that the user has been granted a login as the requested account. If all of that passes, it answers `sshd` with `cert-authority,principals="shoossh" <certificate key>`. `sshd` then checks the certificate and the login signature itself. The verifier runs for the account the login asks for, so this answer applies to that login only; `principals="shoossh"` matches the fixed principal every shoossh certificate lists, leaving the choice of account to the verifier's grants. A certificate from an older shoossh, which listed accounts instead, is refused with a `DENY` saying to upgrade the client. Keys that aren't shoossh certificates get no answer, so `authorized_keys` keeps working alongside it. Each decision is logged as `ALLOW`, naming the grant that matched (the `allow` line, or the file and line), or `DENY` with the reason. Logging in as root needs nothing special: it's a grant like any other, and `sshd`'s default `PermitRootLogin prohibit-password` already permits certificate logins.
+For each login, the verifier checks the token's Entra signature, issuer, tenant, audience, expiry and `ssh.login` scope. It also checks that the token is bound to the certificate's key, and that the user has been granted a login as the requested account. If all of that passes, it answers `sshd` with `cert-authority,principals="shoossh" <certificate key>`. `sshd` then checks the certificate and the login signature itself. The verifier runs for the account the login asks for, so this answer applies to that login only; `principals="shoossh"` matches the fixed principal every shoossh certificate lists, leaving the choice of account to the verifier's grants. A certificate from an older shoossh, which listed accounts instead, is refused with a `DENY` saying to upgrade the client. Keys that aren't shoossh certificates get no answer, so `authorized_keys` keeps working alongside it, unless it's turned off. Each decision is logged as `ALLOW`, naming the grant that matched (the `allow` line, or the file and line), or `DENY` with the reason. Logging in as root needs nothing special: it's a grant like any other, and `sshd`'s default `PermitRootLogin prohibit-password` already permits certificate logins.
 
 **Who logged in, in the session.** The verifier's answer also asks `sshd` to set these in the session's environment:
 
@@ -398,7 +402,7 @@ The verifier looks up the account's uid and groups through NSS (`getent`, `id`),
 
 So with both on, logging in as root takes a grant, root in `shoossh-users` on that host, and the `SSH.Privileged` role in Entra.
 
-**App roles.** To be able to withdraw access centrally in Entra, on top of the hosts' grants, define app roles on the **API's** app registration (*App roles*, allowed member types *Users/Groups*). Give each a value such as `SSH.Admin` or `SSH.Prod`. Then assign users or groups to them under the API's *Enterprise application* → *Users and groups*. Assigning groups needs Entra ID P1. Entra puts the assigned roles in the access token's `roles` claim, in v1 and v2 tokens alike. The verifier uses them as a gate: `require_role <value>`, repeatable, makes a host refuse any token that holds none of the listed roles, whatever the grants say. It doesn't let anyone in by itself: a user needs a grant as well. Give production hosts `require_role SSH.Prod`, and someone granted a login there still can't use it once the role is removed in Entra.
+**App roles.** To be able to withdraw access centrally in Entra, on top of the hosts' grants, define app roles on the app registration (*App roles*, allowed member types *Users/Groups*). Give each a value such as `SSH.Admin` or `SSH.Prod`. Then assign users or groups to them under its *Enterprise application* → *Users and groups*. Assigning groups needs Entra ID P1. Entra puts the assigned roles in the access token's `roles` claim, in v1 and v2 tokens alike. The verifier uses them as a gate: `require_role <value>`, repeatable, makes a host refuse any token that holds none of the listed roles, whatever the grants say. It doesn't let anyone in by itself: a user needs a grant as well. Give production hosts `require_role SSH.Prod`, and someone granted a login there still can't use it once the role is removed in Entra.
 
 Role values are matched exactly, case included, as Entra issues them. Role changes take effect on the next access token, so within about an hour, or straight away after **Renew now** in the tray. A role removed in Entra stops working when the current token expires.
 

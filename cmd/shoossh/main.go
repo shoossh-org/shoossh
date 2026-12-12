@@ -208,7 +208,7 @@ works without an agent, but the sign-in then lasts only for this command.`,
 	}
 	f := cmd.Flags()
 	f.StringVar(&tenant, "tenant", "", "Entra directory (tenant) ID, a GUID (default: from the settings)")
-	f.StringVar(&clientID, "client-id", "", "application (client) ID of the public client app registration (default: from the settings)")
+	f.StringVar(&clientID, "client-id", "", "application (client) ID of the shoossh app registration (default: from the settings)")
 	f.StringVar(&schemeName, "scheme", envOr("SHOOSSH_SCHEME", "shr"), "proof-of-possession scheme: shr (Entra signed HTTP request) or dpop (RFC 9449)")
 	f.StringVar(&prompt, "prompt", entra.PromptAuto, "OIDC prompt parameter: auto (none sent, so the browser's Microsoft session can sign you in silently), select_account to choose an account, or login")
 	f.StringVar(&keyStore, "key-store", envOr("SHOOSSH_KEY_STORE", "auto"), "where to keep the key: auto (TPM if available), tpm, or software")

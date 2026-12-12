@@ -12,8 +12,8 @@ Description: Entra directory (tenant) ID:
 Template: shoossh-verifier/audiences
 Type: string
 Description: API audiences:
- The audience is the API app registration that shoossh tokens are issued
- for. Entra names it by its Application ID URI (such as api://shoossh-ssh)
+ The audience is the API that shoossh tokens are issued for, exposed by
+ the shoossh app registration. Entra names it by its Application ID URI (such as api://shoossh-ssh)
  in v1 tokens, and by its application ID (a GUID) in v2 tokens. Enter
  both, separated by spaces, to accept either.
 
@@ -21,8 +21,9 @@ Template: shoossh-verifier/clients
 Type: string
 Default:
 Description: Allowed client application IDs (optional):
- To accept only tokens obtained by the shoossh client app registration,
- enter its application (client) ID. Separate several with spaces. Leave
+ To accept only tokens obtained by shoossh itself, enter the application
+ (client) ID it signs in with: usually the same app registration as the
+ API. Separate several with spaces. Leave
  this empty to accept tokens issued to any client app.
 
 Template: shoossh-verifier/allow
@@ -80,11 +81,40 @@ Type: boolean
 Default: true
 Description: Configure sshd to use the shoossh verifier?
  This adds /etc/ssh/sshd_config.d/shoossh.conf, which makes sshd ask
- shoossh about SSH certificates, and reloads sshd. Keys in authorized_keys
- keep working alongside it. sshd's configuration is checked before
- reloading, and the file is removed again if the check fails.
+ shoossh about SSH certificates, and reloads sshd. sshd's configuration is
+ checked before reloading, and the file is removed again if the check
+ fails.
  .
  Choose no to set AuthorizedKeysCommand yourself.
+
+Template: shoossh-verifier/authorized_keys
+Type: boolean
+Default: true
+Description: Keep accepting keys in users' authorized_keys files?
+ sshd checks ~/.ssh/authorized_keys before it asks shoossh, so a key
+ listed there logs in without Entra, without this host's shoossh grants
+ and roles, and without an entry in shoossh's log. While these keys work,
+ shoossh isn't the only way in.
+ .
+ Choose no to make shoossh the only way to log in with a key: this sets
+ AuthorizedKeysFile none, for root too, and shows a login banner saying
+ that keys in authorized_keys aren't used here. The banner's text is in
+ /etc/shoossh/sshd-banner; a banner sshd already shows is kept instead.
+ .
+ Check first that shoossh logins work, for example with the
+ shoossh-sshd-test package, or you may lock yourself out of this host.
+ Passwords and other login methods are not changed.
+
+Template: shoossh-verifier/authorized_keys_still_on
+Type: note
+Description: authorized_keys is still on
+ sshd was asked to stop reading authorized_keys files, but its
+ configuration still reads: ${files}
+ .
+ sshd uses the first value it finds, so an AuthorizedKeysFile line read
+ before /etc/ssh/sshd_config.d/shoossh.conf wins, such as one in a file
+ that sorts earlier in /etc/ssh/sshd_config.d. Remove that line, or set
+ it to none there. Match blocks can also set it for some users.
 
 Template: shoossh-verifier/invalid
 Type: error

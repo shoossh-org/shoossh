@@ -64,11 +64,11 @@ The thick arrow is the only trust in the system. Servers fetch Entra's public si
 
 ## What setting it up involves
 
-- **In Entra:** two app registrations, one for the shoossh client and one for the API your servers accept.
+- **In Entra:** one app registration, which shoossh signs in with and which exposes the API your servers accept.
 - **On each Windows computer:** install the MSI. It needs no administrator rights, and settings can be pushed by Group Policy or Intune.
 - **On each Linux server:** install the Debian package, which asks a few questions and configures `sshd`. A test package can run shoossh on a separate port first, so you can't lock yourself out.
 - **Grant access:** add a line per person to the server's configuration, or let users list who may log in as them, as with `authorized_keys`.
-- **Close the side door:** `sshd` still accepts keys in `authorized_keys` unless you turn them off, so do that once shoossh works.
+- **Close the side door:** `sshd` still accepts keys in `authorized_keys` unless you turn them off. Once shoossh works, the package can do that, with a login banner telling people why their key isn't accepted.
 
 ## Status
 

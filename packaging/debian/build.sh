@@ -4,7 +4,7 @@
 #   shoossh-verifier   sets up an SSH host to accept shoossh logins (architecture all)
 #   shoossh-sshd-test  a second, shoossh-only sshd on port 2222, for testing (all)
 #
-# Usage: packaging/deb/build.sh [architecture...]   (default: this machine's)
+# Usage: packaging/debian/build.sh [architecture...]   (default: this machine's)
 # Needs Go and dpkg-deb; no root. Packages are written to dist/.
 # VERSION overrides the version, which otherwise comes from git.
 set -eu
@@ -91,6 +91,8 @@ root=$work/shoossh-verifier
 install -d -m 755 "$root/DEBIAN" "$root/etc/logrotate.d" "$root/etc/sudoers.d"
 install -m 644 "$here/logrotate" "$root/etc/logrotate.d/shoossh-verifier"
 install -m 440 "$here/sudoers" "$root/etc/sudoers.d/shoossh"
+install -d -m 755 "$root/etc/shoossh"
+install -m 644 "$here/sshd-banner" "$root/etc/shoossh/sshd-banner"
 for visudo in visudo /usr/sbin/visudo; do
 	if command -v "$visudo" >/dev/null; then
 		"$visudo" -cqf "$root/etc/sudoers.d/shoossh"
@@ -102,7 +104,7 @@ for f in config postinst prerm postrm; do
 	install -m 755 "$here/$f" "$root/DEBIAN/$f"
 done
 install -m 644 "$here/templates" "$root/DEBIAN/templates"
-printf '%s\n' /etc/logrotate.d/shoossh-verifier /etc/sudoers.d/shoossh > "$root/DEBIAN/conffiles"
+printf '%s\n' /etc/logrotate.d/shoossh-verifier /etc/sudoers.d/shoossh /etc/shoossh/sshd-banner > "$root/DEBIAN/conffiles"
 chmod 644 "$root/DEBIAN/conffiles"
 size=$(du -sk --exclude=DEBIAN "$root" | cut -f1)
 cat > "$root/DEBIAN/control" <<EOF

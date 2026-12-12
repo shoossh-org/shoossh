@@ -11,6 +11,7 @@ CACHE=/var/cache/shoossh
 LOG=/var/log/shoossh.log
 SSHD_DIR=/etc/ssh/sshd_config.d
 DROPIN=$SSHD_DIR/shoossh.conf
+BANNER=$CONF_DIR/sshd-banner
 MARKER="# Managed by shoossh-verifier"
 
 # write_config FILE: the verifier configuration from the debconf answers.
@@ -128,16 +129,39 @@ configure_sshd() {
 		fi
 	fi
 
+	db_get shoossh-verifier/authorized_keys
+	keys=$RET
+	banner=
+	if [ "$keys" = false ]; then
+		# sshd shows one banner, the first it reads: keep one already set.
+		current=$(/usr/sbin/sshd -T 2>/dev/null | awk '$1 == "banner" { $1 = ""; sub(/^ /, ""); print }')
+		if [ -z "$current" ] || [ "$current" = none ] || [ "$current" = "$BANNER" ]; then
+			banner=yes
+		fi
+	fi
+
 	mkdir -p "$SSHD_DIR"
-	cat > "$DROPIN.new" <<EOF
-$MARKER: run 'dpkg-reconfigure shoossh-verifier' to change.
-# sshd asks shoossh about SSH certificates; keys in authorized_keys keep working.
+	{
+		echo "$MARKER: run 'dpkg-reconfigure shoossh-verifier' to change."
+		if [ "$keys" = false ]; then
+			echo "# sshd asks shoossh about SSH certificates, and keys in authorized_keys"
+			echo "# are not used, so shoossh is the only way to log in with a key."
+			echo "AuthorizedKeysFile none"
+			if [ -n "$banner" ]; then
+				echo "# Tells people trying a key why it isn't accepted."
+				echo "Banner $BANNER"
+			fi
+		else
+			echo "# sshd asks shoossh about SSH certificates; keys in authorized_keys keep working."
+		fi
+		cat <<EOF
 AuthorizedKeysCommand $SHOOSSH verify --connection %C %u %k %t
 AuthorizedKeysCommandUser shoossh
 # Lets shoossh tell the session who logged in (SHOOSSH_TID, SHOOSSH_OID,
 # SHOOSSH_UPN, SHOOSSH_GRANT, SHOOSSH_UPN_CHANGED); no other variables.
 PermitUserEnvironment SHOOSSH_TID,SHOOSSH_OID,SHOOSSH_UPN,SHOOSSH_GRANT,SHOOSSH_UPN_CHANGED
 EOF
+	} > "$DROPIN.new"
 	chmod 644 "$DROPIN.new"
 	mv "$DROPIN.new" "$DROPIN"
 	if ! out=$(/usr/sbin/sshd -t 2>&1); then
@@ -146,6 +170,18 @@ EOF
 		return
 	fi
 	reload_sshd
+
+	# sshd uses the first AuthorizedKeysFile it reads, so one read before
+	# this drop-in still wins: say so rather than claim keys are off.
+	if [ "$keys" = false ]; then
+		files=$(/usr/sbin/sshd -T 2>/dev/null | awk '$1 == "authorizedkeysfile" { $1 = ""; sub(/^ /, ""); print }')
+		if [ -n "$files" ] && [ "$files" != none ]; then
+			db_subst shoossh-verifier/authorized_keys_still_on files "$files"
+			db_input high shoossh-verifier/authorized_keys_still_on || true
+			db_go || true
+			echo "shoossh-verifier: authorized_keys is still on: sshd reads $files" >&2
+		fi
+	fi
 }
 
 unconfigure_sshd() {
