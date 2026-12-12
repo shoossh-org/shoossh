@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shoossh-org/shoosh/internal/agent"
-	"github.com/shoossh-org/shoosh/internal/entra"
-	"github.com/shoossh-org/shoosh/internal/sshcert"
+	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/entra"
+	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"github.com/spf13/cobra"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )

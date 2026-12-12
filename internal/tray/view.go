@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/shoossh-org/shoosh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/agent"
 )
 
 // Kind is the icon's state.

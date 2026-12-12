@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shoossh-org/shoosh/internal/sshcert"
+	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"golang.org/x/crypto/ssh"
 )
 

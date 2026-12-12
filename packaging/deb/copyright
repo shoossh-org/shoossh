@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: shoossh
-Source: https://github.com/shoossh-org/shoosh
+Source: https://github.com/shoossh-org/shoossh
 
 Files: *
 Copyright: 2026 David Cureton

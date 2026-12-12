@@ -1,4 +1,4 @@
-module github.com/shoossh-org/shoosh
+module github.com/shoossh-org/shoossh
 
 go 1.26.0
 

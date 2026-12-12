@@ -20,7 +20,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/openpubkey/openpubkey/providers"
-	"github.com/shoossh-org/shoosh/internal/dpop"
+	"github.com/shoossh-org/shoossh/internal/dpop"
 	"github.com/zitadel/oidc/v3/pkg/client/rp"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"golang.org/x/oauth2"

@@ -28,8 +28,8 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/shoossh-org/shoosh/internal/dpop"
-	"github.com/shoossh-org/shoosh/internal/sshcert"
+	"github.com/shoossh-org/shoossh/internal/dpop"
+	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"golang.org/x/crypto/ssh"
 )
 

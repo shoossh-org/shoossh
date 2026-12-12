@@ -5,7 +5,7 @@ package main
 import (
 	"os/exec"
 
-	"github.com/shoossh-org/shoosh/internal/tray"
+	"github.com/shoossh-org/shoossh/internal/tray"
 )
 
 // Windows' notification area wants .ico data.

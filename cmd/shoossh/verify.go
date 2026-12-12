@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shoossh-org/shoosh/internal/verify"
+	"github.com/shoossh-org/shoossh/internal/verify"
 	"github.com/spf13/cobra"
 )
 

@@ -18,11 +18,11 @@ import (
 	"time"
 
 	"github.com/openpubkey/openpubkey/util"
-	"github.com/shoossh-org/shoosh/internal/agent"
-	"github.com/shoossh-org/shoosh/internal/dpop"
-	"github.com/shoossh-org/shoosh/internal/entra"
-	"github.com/shoossh-org/shoosh/internal/keystore"
-	"github.com/shoossh-org/shoosh/internal/session"
+	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/dpop"
+	"github.com/shoossh-org/shoossh/internal/entra"
+	"github.com/shoossh-org/shoossh/internal/keystore"
+	"github.com/shoossh-org/shoossh/internal/session"
 	"github.com/spf13/cobra"
 )
 

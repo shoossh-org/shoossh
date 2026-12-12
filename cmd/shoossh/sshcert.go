@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shoossh-org/shoosh/internal/session"
-	"github.com/shoossh-org/shoosh/internal/sshcert"
+	"github.com/shoossh-org/shoossh/internal/session"
+	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"github.com/spf13/cobra"
 	"golang.org/x/crypto/ssh"
 )

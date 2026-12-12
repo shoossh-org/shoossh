@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shoossh-org/shoosh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/agent"
 )
 
 func TestDescribe(t *testing.T) {

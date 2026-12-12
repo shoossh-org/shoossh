@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"fyne.io/systray"
-	"github.com/shoossh-org/shoosh/internal/agent"
-	"github.com/shoossh-org/shoosh/internal/entra"
-	"github.com/shoossh-org/shoosh/internal/keystore"
-	"github.com/shoossh-org/shoosh/internal/session"
-	"github.com/shoossh-org/shoosh/internal/tray"
+	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/entra"
+	"github.com/shoossh-org/shoossh/internal/keystore"
+	"github.com/shoossh-org/shoossh/internal/session"
+	"github.com/shoossh-org/shoossh/internal/tray"
 	"github.com/spf13/cobra"
 )
 
