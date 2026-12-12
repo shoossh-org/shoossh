@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +20,7 @@ func newVerifyCmd() *cobra.Command {
 	var (
 		configPath  string
 		checkConfig bool
+		connection  string
 	)
 	cmd := &cobra.Command{
 		Use:   "verify <user> <key> <key-type>",
@@ -25,8 +28,11 @@ func newVerifyCmd() *cobra.Command {
 		Long: `Check a shoossh SSH certificate offered for a login. sshd runs this as its
 AuthorizedKeysCommand; add to sshd_config:
 
-    AuthorizedKeysCommand /usr/bin/shoossh verify %u %k %t
+    AuthorizedKeysCommand /usr/bin/shoossh verify --connection %C %u %k %t
     AuthorizedKeysCommandUser shoossh
+
+--connection %C (optional) passes the connection's addresses, so the log
+says where each login came from.
 
 For a certificate whose Entra token is valid, bound to the certificate's key
 and granted a login as <user>, it prints a cert-authority line for sshd.
@@ -58,10 +64,15 @@ With --check-config, it only reads the configuration and reports any error.`,
 				return nil // not a shoossh certificate: let sshd try its other key sources
 			}
 			logger := verifyLogger(cmd.ErrOrStderr(), cfg.LogPath)
+			// who starts every log line: the account, and where from.
+			who := "user=" + user
+			if connection != "" {
+				who += " from=" + clientAddress(connection)
+			}
 			if os.Geteuid() == 0 {
 				// Nothing here needs root; reading private home
 				// directories is the helper's job.
-				logger.Printf("DENY user=%s: the verifier must not run as root; set AuthorizedKeysCommandUser shoossh", user)
+				logger.Printf("DENY %s: the verifier must not run as root; set AuthorizedKeysCommandUser shoossh", who)
 				return errors.New("denied")
 			}
 
@@ -75,25 +86,25 @@ With --check-config, it only reads the configuration and reports any error.`,
 				}
 			}
 			for _, n := range notes {
-				logger.Printf("user=%s %s", user, n)
+				logger.Printf("%s %s", who, n)
 			}
 			res, err := v.Check(cmd.Context(), user, keyType, keyB64)
 			switch {
 			case errors.Is(err, verify.ErrNotShoossh):
 				return nil // not ours: let sshd try its other key sources
 			case err != nil:
-				logger.Printf("DENY user=%s: %v", user, err)
+				logger.Printf("DENY %s: %v", who, err)
 				return errors.New("denied")
 			}
 			if res.Note != "" {
-				logger.Printf("NOTE user=%s tid=%s oid=%s: %s", res.User, res.Identity.Tenant, res.Identity.Object, res.Note)
+				logger.Printf("NOTE %s tid=%s oid=%s: %s", who, res.Identity.Tenant, res.Identity.Object, res.Note)
 			}
 			privileged := ""
 			if res.Privileged != "" {
 				privileged = fmt.Sprintf(" privileged=%q", res.Privileged)
 			}
-			logger.Printf("ALLOW user=%s tid=%s oid=%s upn=%s roles=%q rule=%q%s token_expires=%s",
-				res.User, res.Identity.Tenant, res.Identity.Object, res.Name,
+			logger.Printf("ALLOW %s tid=%s oid=%s upn=%s roles=%q rule=%q%s token_expires=%s",
+				who, res.Identity.Tenant, res.Identity.Object, res.Name,
 				strings.Join(res.Roles, " "), res.Rule, privileged, res.Expires.UTC().Format(time.RFC3339))
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), res.Line)
 			return err
@@ -101,6 +112,7 @@ With --check-config, it only reads the configuration and reports any error.`,
 	}
 	cmd.Flags().StringVar(&configPath, "config", verify.DefaultConfigPath, "verifier configuration file")
 	cmd.Flags().BoolVar(&checkConfig, "check-config", false, "check the configuration file and exit")
+	cmd.Flags().StringVar(&connection, "connection", "", "the connection's endpoints, from sshd's %C token, to log where a login came from")
 	return cmd
 }
 
@@ -187,4 +199,23 @@ func lookupAccount(cfg *verify.Config, user string) (*verify.Account, error) {
 		return nil, err
 	}
 	return &verify.Account{Name: user, UID: uid, Groups: groups}, nil
+}
+
+// clientAddress picks the client's address and port out of sshd's %C:
+// "<server-addr> <server-port> <client-addr> <client-port>". OpenSSH's
+// manual lists the client first, but sshd sends the server's end first;
+// tested with OpenSSH 10.0. Anything unexpected is logged quoted, as is.
+func clientAddress(c string) string {
+	f := strings.Fields(c)
+	if len(f) == 4 {
+		ip := net.ParseIP(f[2])
+		port, err := strconv.Atoi(f[3])
+		if ip != nil && err == nil && port > 0 && port < 65536 {
+			return net.JoinHostPort(ip.String(), f[3])
+		}
+	}
+	if len(c) > 100 {
+		c = c[:100]
+	}
+	return strconv.Quote(c)
 }

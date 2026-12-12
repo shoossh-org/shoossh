@@ -132,7 +132,7 @@ configure_sshd() {
 	cat > "$DROPIN.new" <<EOF
 $MARKER: run 'dpkg-reconfigure shoossh-verifier' to change.
 # sshd asks shoossh about SSH certificates; keys in authorized_keys keep working.
-AuthorizedKeysCommand $SHOOSSH verify %u %k %t
+AuthorizedKeysCommand $SHOOSSH verify --connection %C %u %k %t
 AuthorizedKeysCommandUser shoossh
 # Lets shoossh tell the session who logged in (SHOOSSH_TID, SHOOSSH_OID,
 # SHOOSSH_UPN, SHOOSSH_GRANT, SHOOSSH_UPN_CHANGED); no other variables.

@@ -236,7 +236,7 @@ schtasks /Create /SC ONLOGON /TN "shoossh" /TR "\"C:\Program Files\shoossh\shoos
 
 A binary named `shoossh-tray` runs the tray when it's started without a command, as above. The tray also runs on Linux desktops that support StatusNotifierItem, such as KDE, and GNOME with the AppIndicator extension. It isn't built for macOS.
 
-**Step 4: install the verifier on the SSH host.** The verifier is the same binary, run by `sshd` as `shoossh verify %u %k %t`.
+**Step 4: install the verifier on the SSH host.** The verifier is the same binary, run by `sshd` as `shoossh verify --connection %C %u %k %t`.
 
 *On Debian and Ubuntu*, build the packages and install them on the host:
 
@@ -330,12 +330,12 @@ sudo install -o root -g root -m 440 packaging/deb/sudoers /etc/sudoers.d/shoossh
 Then add to `/etc/ssh/sshd_config` and reload `sshd`:
 
 ```
-AuthorizedKeysCommand /usr/local/bin/shoossh verify %u %k %t
+AuthorizedKeysCommand /usr/local/bin/shoossh verify --connection %C %u %k %t
 AuthorizedKeysCommandUser shoossh
 PermitUserEnvironment SHOOSSH_TID,SHOOSSH_OID,SHOOSSH_UPN,SHOOSSH_GRANT,SHOOSSH_UPN_CHANGED
 ```
 
-The last line is optional: it lets the session know who logged in (see below).
+`--connection %C` is optional: it lets the log say where each login came from, as `from=<address>:<port>`. The last line is optional too: it lets the session know who logged in (see below).
 
 For each login, the verifier checks the token's Entra signature, issuer, tenant, audience, expiry and `ssh.login` scope. It also checks that the token is bound to the certificate's key, and that the user has been granted a login as the requested account. If all of that passes, it answers `sshd` with `cert-authority,principals="<user>" <certificate key>`. `sshd` then checks the certificate and the login signature itself. Keys that aren't shoossh certificates get no answer, so `authorized_keys` keeps working alongside it. Each decision is logged as `ALLOW`, naming the grant that matched (the `allow` line, or the file and line), or `DENY` with the reason. Logging in as root needs nothing special: it's a grant like any other, and `sshd`'s default `PermitRootLogin prohibit-password` already permits certificate logins.
 
