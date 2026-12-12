@@ -52,6 +52,14 @@ type Verifier struct {
 	// Account is the account being logged in as, looked up by the caller
 	// when Config.NeedsAccount.
 	Account *Account
+	// Lookup, if set, finds what this host knows about the account being
+	// logged in as: the grants in its authorized_identities file, and the
+	// account itself when Config.NeedsAccount. Its results replace
+	// UserRules and Account. Check calls it only for a token that has
+	// passed every check that needs nothing from this host, so a
+	// stranger's certificate never makes the host run sudo or look anyone
+	// up.
+	Lookup func(ctx context.Context, user string) (rules []UserRule, account *Account)
 }
 
 // New returns a Verifier for cfg.
@@ -162,6 +170,12 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 	}) {
 		return nil, fmt.Errorf("%s doesn't hold a role this host requires (%s); token roles: %s",
 			identity, strings.Join(req, " or "), describeRoles(claims.Roles))
+	}
+	// Everything above needs only the token and the configuration. Only
+	// now, for a token Entra issued to this host's API and bound to this
+	// key, look at the account.
+	if v.Lookup != nil {
+		v.UserRules, v.Account = v.Lookup(ctx, user)
 	}
 	rule, where, note, err := v.allowed(user, claims, name)
 	if err != nil {

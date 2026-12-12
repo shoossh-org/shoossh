@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -77,16 +78,22 @@ With --check-config, it only reads the configuration and reports any error.`,
 			}
 
 			v := verify.New(cfg)
-			var notes []string
-			v.UserRules, notes = userRules(cmd.Context(), cfg, user)
-			if cfg.NeedsAccount() {
-				var err error
-				if v.Account, err = lookupAccount(cfg, user); err != nil {
-					notes = append(notes, "account lookup: "+err.Error())
+			// The account's grants and details, read only once the token
+			// has passed: these run sudo and the root helper, and NSS
+			// lookups, which a stranger's certificate shouldn't trigger.
+			v.Lookup = func(ctx context.Context, user string) ([]verify.UserRule, *verify.Account) {
+				rules, notes := userRules(ctx, cfg, user)
+				var account *verify.Account
+				if cfg.NeedsAccount() {
+					var err error
+					if account, err = lookupAccount(cfg, user); err != nil {
+						notes = append(notes, "account lookup: "+err.Error())
+					}
 				}
-			}
-			for _, n := range notes {
-				logger.Printf("%s %s", who, n)
+				for _, n := range notes {
+					logger.Printf("%s %s", who, n)
+				}
+				return rules, account
 			}
 			res, err := v.Check(cmd.Context(), user, keyType, keyB64)
 			switch {

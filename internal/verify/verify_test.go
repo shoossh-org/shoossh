@@ -562,3 +562,81 @@ func TestCertificatePrincipal(t *testing.T) {
 		t.Errorf("old certificate: %v", err)
 	}
 }
+
+// TestLookupOnlyAfterTokenChecks: the host's lookups (sudo, the root helper,
+// NSS) run only for a token that passed every check needing nothing from
+// the host, so a stranger's certificate can't trigger them.
+func TestLookupOnlyAfterTokenChecks(t *testing.T) {
+	otherKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	strangerKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	strangerThumb, _ := dpop.Thumbprint(&jose.JSONWebKey{Key: &strangerKey.PublicKey})
+	cases := []struct {
+		name   string
+		mutate func(map[string]any)
+		signer *rsa.PrivateKey
+		config string
+	}{
+		{name: "forged signature", signer: otherKey},
+		{name: "expired", mutate: func(c map[string]any) { c["exp"] = time.Now().Add(-10 * time.Minute).Unix() }},
+		{name: "wrong tenant", mutate: func(c map[string]any) { c["tid"] = "11111111-1111-1111-1111-111111111111" }},
+		{name: "wrong audience", mutate: func(c map[string]any) { c["aud"] = "api://something-else" }},
+		{name: "missing scope", mutate: func(c map[string]any) { c["scp"] = "User.Read" }},
+		{name: "bound to another key", mutate: func(c map[string]any) { c["cnf"] = map[string]string{"kid": strangerThumb} }},
+		{name: "no oid", mutate: func(c map[string]any) { delete(c, "oid") }},
+		{name: "required role missing", config: "require_role SSH.Prod"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, tc.config)
+			calls := 0
+			f.v.Lookup = func(context.Context, string) ([]UserRule, *Account) { calls++; return nil, nil }
+			c := f.v1Claims()
+			if tc.mutate != nil {
+				tc.mutate(c)
+			}
+			signer := f.entraKey
+			if tc.signer != nil {
+				signer = tc.signer
+			}
+			k, typ := f.offer(f.sign(c, signer))
+			if _, err := f.v.Check(context.Background(), "alice", typ, k); err == nil {
+				t.Fatal("Check allowed it")
+			}
+			if calls != 0 {
+				t.Errorf("Lookup ran %d times for a token that failed", calls)
+			}
+		})
+	}
+
+	t.Run("invalid user name", func(t *testing.T) {
+		f := newFixture(t, "")
+		f.v.Lookup = func(context.Context, string) ([]UserRule, *Account) {
+			t.Error("Lookup ran for an invalid user name")
+			return nil, nil
+		}
+		k, typ := f.offer(f.sign(f.v1Claims(), f.entraKey))
+		if _, err := f.v.Check(context.Background(), "-oops", typ, k); err == nil {
+			t.Fatal("Check allowed it")
+		}
+	})
+
+	t.Run("valid token: looked up once, and its grants count", func(t *testing.T) {
+		f := newFixture(t, "login_group shoossh-users")
+		var users []string
+		f.v.Lookup = func(_ context.Context, user string) ([]UserRule, *Account) {
+			users = append(users, user)
+			return []UserRule{{Identity: Identity{Tenant: tenant, Object: userOID}, UPN: userUPN, Source: "/home/alice/.shoossh/authorized_identities:1"}},
+				&Account{Name: "alice", UID: 1001, Groups: []string{"alice", "shoossh-users"}}
+		}
+		res, err := f.check("alice", f.v1Claims())
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if len(users) != 1 || users[0] != "alice" {
+			t.Errorf("Lookup calls = %q, want one for alice", users)
+		}
+		if res.Rule != "/home/alice/.shoossh/authorized_identities:1" {
+			t.Errorf("rule = %q, want the looked-up grant", res.Rule)
+		}
+	})
+}
