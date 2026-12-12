@@ -23,7 +23,7 @@ On Windows, your organisation may already have set these for you.
 
 ### Install
 
-1. Get the installer, `shoossh-<version>-x64.msi`. It's built with `packaging/windows/build.sh`, which needs `wixl` from msitools (`apt install wixl` on Debian).
+1. Download the installer, `shoossh-<version>-x64.msi`, from the [latest release](https://github.com/shoossh-org/shoossh/releases/latest). To build it yourself instead, use `packaging/windows/build.sh`, which needs `wixl` from msitools (`apt install wixl` on Debian).
 2. Run it. It installs for your account only, so it doesn't need administrator rights. The MSI isn't code-signed yet, so Windows SmartScreen warns first; choose **More info**, then **Run anyway**.
 
 The installer:
@@ -61,19 +61,19 @@ Install a newer MSI over the old one: it stops the tray, upgrades, and starts it
 
 ### Install
 
-On Debian or Ubuntu, build the packages and install `shoossh`:
+On Debian or Ubuntu, download `shoossh_<version>_amd64.deb`, or `_arm64.deb`, from the [latest release](https://github.com/shoossh-org/shoossh/releases/latest) and install it:
 
 ```
-packaging/debian/build.sh                  # writes dist/*.deb; needs Go and dpkg-deb
-sudo apt install ./dist/shoossh_<version>_amd64.deb
+sudo apt install ./shoossh_<version>_amd64.deb
 ```
 
-On other distributions, build it with Go and copy it onto your `PATH`:
+On other distributions, download `shoossh-<version>-linux-amd64`, or `-arm64`, and copy it onto your `PATH`:
 
 ```
-go build -o shoossh ./cmd/shoossh
-sudo install -m 755 shoossh /usr/local/bin/shoossh
+sudo install -m 755 shoossh-<version>-linux-amd64 /usr/local/bin/shoossh
 ```
+
+The release's `SHA256SUMS` lists each file's checksum: `sha256sum -c SHA256SUMS --ignore-missing` checks the ones you downloaded. To build shoossh yourself instead, run `packaging/debian/build.sh` for the packages (needs Go and `dpkg-deb`), or `go build ./cmd/shoossh`.
 
 ### On a desktop: the tray app
 

@@ -58,6 +58,8 @@ On top of any grant, a server can also require an Entra app role, so access can 
 
 Step-by-step guides: [Registering shoossh with Entra](docs/idp_registration.md), [Installing the client](docs/client_installation.md) on Windows and Linux, and [Installing the server](docs/server_installation.md) on Debian and Ubuntu.
 
+**Downloads:** the Windows installer, the Debian packages and Linux binaries are on the [latest release](https://github.com/shoossh-org/shoossh/releases/latest).
+
 
 - **In Entra:** one app registration, which shoossh signs in with and which exposes the API your servers accept. See [Registering shoossh](docs/idp_registration.md).
 - **On each Windows computer:** install the MSI. It needs no administrator rights, and settings can be pushed by Group Policy or Intune. The tray app starts the agent at logon, for OpenSSH, PuTTY and WinSCP, and keeps the key in the TPM.

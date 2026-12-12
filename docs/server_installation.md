@@ -21,13 +21,9 @@ Register shoossh in Microsoft Entra ID first, as described in [Registering shoos
 
 ## 2. Install the packages
 
-Build the packages on any Debian machine with Go and `dpkg-deb`; this doesn't need root:
+Download `shoossh_<version>_<arch>.deb` and `shoossh-verifier_<version>_all.deb` from the [latest release](https://github.com/shoossh-org/shoossh/releases/latest), with `SHA256SUMS` to check them (`sha256sum -c SHA256SUMS --ignore-missing`). To build them yourself instead, run `packaging/debian/build.sh amd64 arm64` on any Debian machine with Go and `dpkg-deb`; it doesn't need root, and writes them to `dist/`.
 
-```
-packaging/debian/build.sh amd64 arm64      # writes dist/*.deb
-```
-
-Copy `shoossh_<version>_<arch>.deb` and `shoossh-verifier_<version>_all.deb` to the server and install them:
+Copy them to the server and install them:
 
 ```
 sudo apt install ./shoossh_<version>_amd64.deb ./shoossh-verifier_<version>_all.deb
