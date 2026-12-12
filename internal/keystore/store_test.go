@@ -138,8 +138,33 @@ func TestOpenWithoutKey(t *testing.T) {
 	}
 }
 
+// A TPM key keeps working after its folder moves (as when shoosh became
+// shoossh), and switching away deletes it by its recorded name.
+func TestTPMKeySurvivesFolderMove(t *testing.T) {
+	fake := useFakeTPM(t, true)
+	parent := t.TempDir()
+	oldDir, newDir := filepath.Join(parent, "shoosh"), filepath.Join(parent, "shoossh")
+	k, _, _, err := OpenOrCreate(oldDir, StoreAuto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(oldDir, newDir); err != nil {
+		t.Fatal(err)
+	}
+	moved, created, _, err := OpenOrCreate(newDir, StoreAuto)
+	if err != nil || created || !sameKey(k, moved) {
+		t.Fatalf("after the move: created %v, same key %v, %v", created, err == nil && sameKey(k, moved), err)
+	}
+	if _, _, _, err := OpenOrCreate(newDir, StoreSoftware); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.keys) != 0 {
+		t.Error("the moved TPM key wasn't deleted")
+	}
+}
+
 func TestTPMKeyNamesDifferPerDirectory(t *testing.T) {
-	if tpmKeyName("/a/shoosh") == tpmKeyName("/b/shoosh") {
+	if tpmKeyName("/a/shoossh") == tpmKeyName("/b/shoossh") {
 		t.Error("two directories share a TPM key name")
 	}
 }

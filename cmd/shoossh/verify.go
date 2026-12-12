@@ -20,7 +20,7 @@ func newVerifyCmd() *cobra.Command {
 		Long: `Check a shoossh SSH certificate offered for a login. sshd runs this as its
 AuthorizedKeysCommand; add to sshd_config:
 
-    AuthorizedKeysCommand /usr/local/bin/shoosh verify %u %k %t
+    AuthorizedKeysCommand /usr/local/bin/shoossh verify %u %k %t
     AuthorizedKeysCommandUser nobody
 
 For a certificate whose Entra token is valid, bound to the certificate's key
@@ -60,8 +60,8 @@ func verifyLogger(stderr io.Writer, path string) *log.Logger {
 		if f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o640); err == nil {
 			w = io.MultiWriter(stderr, f) // closed when the process exits
 		} else {
-			fmt.Fprintf(stderr, "shoosh verify: can't open log %s: %v\n", path, err)
+			fmt.Fprintf(stderr, "shoossh verify: can't open log %s: %v\n", path, err)
 		}
 	}
-	return log.New(w, "shoosh verify: ", log.LstdFlags)
+	return log.New(w, "shoossh verify: ", log.LstdFlags)
 }

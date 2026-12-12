@@ -26,7 +26,7 @@ type Session struct {
 	TokenEndpoint string `json:"token_endpoint"`
 	KeyThumbprint string `json:"key_thumbprint"`
 	// APIScopes are the scopes last requested for the API, reused by
-	// 'shoosh token' and 'shoosh ssh-cert' when none are given.
+	// 'shoossh token' and 'shoossh ssh-cert' when none are given.
 	APIScopes []string `json:"api_scopes,omitempty"`
 	// RefreshToken is held in memory in plain text; Save and Load protect it.
 	RefreshToken string `json:"-"`

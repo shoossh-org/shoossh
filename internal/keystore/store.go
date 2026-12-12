@@ -44,7 +44,8 @@ var (
 // Key is the shoossh key and where it lives.
 type Key struct {
 	crypto.Signer
-	Store Store
+	Store   Store
+	tpmName string // the TPM key's name, as recorded in key.json
 }
 
 // Describe returns a user-facing description of the key's store.
@@ -106,7 +107,7 @@ func Open(dir string) (*Key, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Key{Signer: s, Store: StoreTPM}, nil
+		return &Key{Signer: s, Store: StoreTPM, tpmName: info.Name}, nil
 	}
 	return nil, fmt.Errorf("%s: unknown key store %q", infoPath(dir), info.Store)
 }
@@ -150,7 +151,9 @@ func OpenOrCreate(dir string, want Store) (key *Key, created bool, note string, 
 
 	// A software key: wanted, or auto's fallback.
 	if existing != nil && existing.Store == StoreTPM {
-		_ = tpmDelete(tpmKeyName(dir))
+		// Delete by the recorded name: the folder, and so the name a new
+		// key would get, may have moved since it was created.
+		_ = tpmDelete(existing.tpmName)
 		if note == "" {
 			note = "replaced the TPM key with a software key"
 		}

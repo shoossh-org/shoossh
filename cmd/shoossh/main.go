@@ -1,4 +1,4 @@
-// Command shoosh signs in to Microsoft Entra ID and gets proof-of-possession
+// Command shoossh signs in to Microsoft Entra ID and gets proof-of-possession
 // access tokens for an API, bound to a key held by the agent.
 package main
 
@@ -35,43 +35,74 @@ func main() {
 	defer stop()
 	root := newRootCmd()
 	if args := os.Args[1:]; isTrayBinary(os.Args[0]) && (len(args) == 0 || strings.HasPrefix(args[0], "-")) {
-		// shoosh-tray.exe, started at logon: the tray is its default command.
+		// shoossh-tray.exe, started at logon: the tray is its default command.
 		root.SetArgs(append([]string{"tray"}, args...))
 	}
 	if err := root.ExecuteContext(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "shoosh:", err)
+		fmt.Fprintln(os.Stderr, "shoossh:", err)
 		os.Exit(1)
 	}
 }
 
-// isTrayBinary reports whether the program is called shoosh-tray, as the
+// isTrayBinary reports whether the program is called shoossh-tray, as the
 // Windows GUI build is.
 func isTrayBinary(arg0 string) bool {
 	name := strings.ToLower(filepath.Base(arg0))
-	return strings.TrimSuffix(name, ".exe") == "shoosh-tray"
+	return strings.TrimSuffix(name, ".exe") == "shoossh-tray"
 }
 
 func newRootCmd() *cobra.Command {
 	g := &globalFlags{}
 	root := &cobra.Command{
-		Use:           "shoosh",
+		Use:           "shoossh",
 		Short:         "Sign in to Microsoft Entra ID and get proof-of-possession tokens for an API",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().StringVar(&g.dir, "dir", defaultDir(), "directory for the key and session files")
+	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		if !cmd.Flags().Changed("dir") && getenv("SHOOSSH_DIR") == "" {
+			g.dir = moveLegacyDir(g.dir, cmd.ErrOrStderr())
+		}
+	}
 	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newAgentCmd(g), newStatusCmd(g), newTrayCmd(g), newVerifyCmd())
 	return root
 }
 
 func defaultDir() string {
-	if d := os.Getenv("SHOOSH_DIR"); d != "" {
+	if d := getenv("SHOOSSH_DIR"); d != "" {
 		return d
 	}
 	if d, err := os.UserConfigDir(); err == nil {
-		return filepath.Join(d, "shoosh")
+		return filepath.Join(d, "shoossh")
 	}
-	return ".shoosh"
+	return ".shoossh"
+}
+
+// legacyName is the project's old name, used for its settings folder and
+// environment variables before it was renamed shoossh.
+const legacyName = "shoosh"
+
+// moveLegacyDir moves the settings folder from its old name to dir, so a
+// sign-in made before the rename carries on. If the move fails (on Windows,
+// a file in it may be open), it returns the old folder to keep using.
+func moveLegacyDir(dir string, out io.Writer) string {
+	old := filepath.Join(filepath.Dir(dir), legacyName)
+	if filepath.Base(dir) == ".shoossh" {
+		old = filepath.Join(filepath.Dir(dir), "."+legacyName)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		return dir // already there (or can't tell): leave both alone
+	}
+	if info, err := os.Stat(old); err != nil || !info.IsDir() {
+		return dir
+	}
+	if err := os.Rename(old, dir); err != nil {
+		fmt.Fprintf(out, "shoossh: couldn't move %s to %s (%v); using the old folder for now\n", old, dir, err)
+		return old
+	}
+	fmt.Fprintf(out, "shoossh: moved your settings from %s to %s\n", old, dir)
+	return dir
 }
 
 func (g *globalFlags) sessionPath() string { return filepath.Join(g.dir, "session.json") }
@@ -96,12 +127,12 @@ func newLoginCmd(g *globalFlags) *cobra.Command {
 		Short: "Sign in through the browser (step 1), optionally getting an API token too",
 		Long: `Sign in to Entra ID as a public client: authorization code flow with PKCE and
 a loopback redirect, with every token request proving possession of the
-shoosh key. Saves the refresh token for 'shoosh token'.
+shoossh key. Saves the refresh token for 'shoossh token'.
 
 With --api-scope, also runs step 2 and prints the API access token.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if tenant == "" || clientID == "" {
-				return errors.New("--tenant and --client-id are required (or set SHOOSH_TENANT and SHOOSH_CLIENT_ID)")
+				return errors.New("--tenant and --client-id are required (or set SHOOSSH_TENANT and SHOOSSH_CLIENT_ID)")
 			}
 			scheme, err := entra.ParseScheme(schemeName)
 			if err != nil {
@@ -126,11 +157,11 @@ With --api-scope, also runs step 2 and prints the API access token.`,
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&tenant, "tenant", os.Getenv("SHOOSH_TENANT"), "Entra directory (tenant) ID, a GUID")
-	f.StringVar(&clientID, "client-id", os.Getenv("SHOOSH_CLIENT_ID"), "application (client) ID of the public client app registration")
-	f.StringVar(&schemeName, "scheme", envOr("SHOOSH_SCHEME", "shr"), "proof-of-possession scheme: shr (Entra signed HTTP request) or dpop (RFC 9449)")
+	f.StringVar(&tenant, "tenant", getenv("SHOOSSH_TENANT"), "Entra directory (tenant) ID, a GUID")
+	f.StringVar(&clientID, "client-id", getenv("SHOOSSH_CLIENT_ID"), "application (client) ID of the public client app registration")
+	f.StringVar(&schemeName, "scheme", envOr("SHOOSSH_SCHEME", "shr"), "proof-of-possession scheme: shr (Entra signed HTTP request) or dpop (RFC 9449)")
 	f.StringVar(&prompt, "prompt", "select_account", "OIDC prompt parameter")
-	f.StringVar(&keyStore, "key-store", envOr("SHOOSH_KEY_STORE", "auto"), "where to keep the key: auto (TPM if available), tpm, or software")
+	f.StringVar(&keyStore, "key-store", envOr("SHOOSSH_KEY_STORE", "auto"), "where to keep the key: auto (TPM if available), tpm, or software")
 	f.BoolVar(&noBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
 	addTokenFlags(f, &apiScopes, &jsonOut, &allowUnbound)
 	return cmd
@@ -216,7 +247,7 @@ func newTokenCmd(g *globalFlags) *cobra.Command {
 		Use:   "token",
 		Short: "Get a proof-of-possession access token for an API (step 2)",
 		Long: `Use the saved refresh token to get an access token for an API that the app
-registration has permission to call, bound to the shoosh key. Prints the
+registration has permission to call, bound to the shoossh key. Prints the
 access token on stdout.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			s, _, prover, err := loadSignedIn(g)
@@ -236,7 +267,7 @@ type flagSet interface {
 }
 
 func addTokenFlags(f flagSet, apiScopes *[]string, jsonOut, allowUnbound *bool) {
-	f.StringSliceVar(apiScopes, "api-scope", splitEnv("SHOOSH_API_SCOPE"), "API scope to request, e.g. api://<api-app-id>/ssh.login (repeatable; defaults to the last one used)")
+	f.StringSliceVar(apiScopes, "api-scope", splitEnv("SHOOSSH_API_SCOPE"), "API scope to request, e.g. api://<api-app-id>/ssh.login (repeatable; defaults to the last one used)")
 	f.BoolVar(jsonOut, "json", false, "print the token response as JSON")
 	f.BoolVar(allowUnbound, "allow-unbound", false, "print the token even if Entra didn't bind it to the key (for diagnosing app setup)")
 }
@@ -246,7 +277,7 @@ func addTokenFlags(f flagSet, apiScopes *[]string, jsonOut, allowUnbound *bool) 
 func loadSignedIn(g *globalFlags) (*session.Session, crypto.Signer, *dpop.Prover, error) {
 	s, err := session.Load(g.sessionPath())
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, nil, errors.New("not signed in; run 'shoosh login' first")
+		return nil, nil, nil, errors.New("not signed in; run 'shoossh login' first")
 	} else if err != nil {
 		return nil, nil, nil, err
 	}
@@ -259,7 +290,7 @@ func loadSignedIn(g *globalFlags) (*session.Session, crypto.Signer, *dpop.Prover
 		return nil, nil, nil, err
 	}
 	if prover.Thumbprint() != s.KeyThumbprint {
-		return nil, nil, nil, errors.New("the key has changed since sign-in; run 'shoosh login' again")
+		return nil, nil, nil, errors.New("the key has changed since sign-in; run 'shoossh login' again")
 	}
 	return s, key, prover, nil
 }
@@ -345,7 +376,7 @@ func newStatusCmd(g *globalFlags) *cobra.Command {
 			if key, err := keystore.Open(g.dir); err != nil {
 				fmt.Fprintf(out, "Key:            unavailable (%v)\n", err)
 			} else if p, err := dpop.NewProver(key.Signer); err == nil && p.Thumbprint() != s.KeyThumbprint {
-				fmt.Fprintln(out, "Key:            changed since sign-in; run 'shoosh login' again")
+				fmt.Fprintln(out, "Key:            changed since sign-in; run 'shoossh login' again")
 			} else {
 				fmt.Fprintf(out, "Key:            %s\n", key.Describe())
 			}
@@ -374,15 +405,24 @@ func otherScheme(s entra.Scheme) entra.Scheme {
 	return entra.SchemeDPoP
 }
 
-func envOr(name, def string) string {
+// getenv reads a SHOOSSH_ variable, falling back to its name from before the
+// rename (SHOOSH_).
+func getenv(name string) string {
 	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return os.Getenv(strings.Replace(name, "SHOOSSH_", strings.ToUpper(legacyName)+"_", 1))
+}
+
+func envOr(name, def string) string {
+	if v := getenv(name); v != "" {
 		return v
 	}
 	return def
 }
 
 func splitEnv(name string) []string {
-	v := os.Getenv(name)
+	v := getenv(name)
 	if v == "" {
 		return nil
 	}

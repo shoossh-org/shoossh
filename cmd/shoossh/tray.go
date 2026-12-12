@@ -42,10 +42,10 @@ The tray runs the shoossh agent itself, so it's the only thing to start at
 logon. If an agent is already running, the tray shows its state instead, and
 starts its own if that one stops.
 
-Logs go to tray.log in the shoosh directory. On Windows, build it without a
+Logs go to tray.log in the shoossh directory. On Windows, build it without a
 console window:
-  go build -ldflags -H=windowsgui -o shoosh-tray.exe ./cmd/shoosh
-A binary called shoosh-tray runs the tray when started without a command.`,
+  go build -ldflags -H=windowsgui -o shoossh-tray.exe ./cmd/shoossh
+A binary called shoossh-tray runs the tray when started without a command.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			logger, closeLog, err := openTrayLog(g, cmd.ErrOrStderr())
 			if err != nil {
@@ -238,7 +238,7 @@ func (t *trayApp) refresh() {
 		t.signIn.SetTitle("Signing in…")
 		t.signIn.Disable()
 	} else if _, err := t.signInOptions(); err != nil {
-		t.signIn.SetTitle("Sign in… (run 'shoosh login' once first)")
+		t.signIn.SetTitle("Sign in… (run 'shoossh login' once first)")
 		t.signIn.Disable()
 	} else {
 		title := "Sign in again…"
@@ -266,9 +266,9 @@ func (t *trayApp) signInOptions() (signInOptions, error) {
 	if s == nil {
 		// The session can't be decrypted here, so its settings are lost
 		// with it: fall back to the environment.
-		s = &session.Session{TenantID: os.Getenv("SHOOSH_TENANT"), ClientID: os.Getenv("SHOOSH_CLIENT_ID"),
-			Scheme: envOr("SHOOSH_SCHEME", "shr")}
-		if scope := os.Getenv("SHOOSH_API_SCOPE"); scope != "" {
+		s = &session.Session{TenantID: getenv("SHOOSSH_TENANT"), ClientID: getenv("SHOOSSH_CLIENT_ID"),
+			Scheme: envOr("SHOOSSH_SCHEME", "shr")}
+		if scope := getenv("SHOOSSH_API_SCOPE"); scope != "" {
 			s.APIScopes = []string{scope}
 		}
 	}
@@ -359,7 +359,7 @@ func openTrayLog(g *globalFlags, stderr io.Writer) (*log.Logger, func(), error) 
 	if err != nil {
 		return nil, nil, fmt.Errorf("open log: %w", err)
 	}
-	return log.New(bestEffort{f, stderr}, "shoosh tray: ", log.LstdFlags), func() { _ = f.Close() }, nil
+	return log.New(bestEffort{f, stderr}, "shoossh tray: ", log.LstdFlags), func() { _ = f.Close() }, nil
 }
 
 // bestEffort writes to every writer, ignoring failures: a GUI build on

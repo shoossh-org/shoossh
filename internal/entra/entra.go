@@ -6,7 +6,7 @@
 // token from step 1 to get an access token for an API the app registration has
 // permission to call. Both token requests prove possession of the same key.
 //
-// shoosh supports two proof-of-possession schemes:
+// shoossh supports two proof-of-possession schemes:
 //
 //   - SchemeSHR, the default: Entra's signed-HTTP-request PoP, as used by MSAL.
 //     Token requests carry token_type=pop and req_cnf naming the key, and Entra
@@ -150,7 +150,7 @@ type Binding struct {
 	CnfJKT           string
 	CnfKID           string
 	CnfJWKThumbprint string
-	// Readable is false when the access token isn't a JWT shoosh can decode.
+	// Readable is false when the access token isn't a JWT shoossh can decode.
 	Readable bool
 }
 

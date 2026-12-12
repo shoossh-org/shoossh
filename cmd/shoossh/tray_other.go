@@ -14,7 +14,7 @@ func newTrayCmd(*globalFlags) *cobra.Command {
 		Short:  "Show shoossh in the notification area (Windows and Linux only)",
 		Hidden: true,
 		RunE: func(*cobra.Command, []string) error {
-			return errors.New("the tray app runs on Windows and Linux; use 'shoosh agent' and 'shoosh status' here")
+			return errors.New("the tray app runs on Windows and Linux; use 'shoossh agent' and 'shoossh status' here")
 		},
 	}
 }

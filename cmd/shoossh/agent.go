@@ -27,10 +27,10 @@ func newAgentCmd(g *globalFlags) *cobra.Command {
 		Use:   "agent",
 		Short: "Run the shoossh SSH agent, renewing the certificate automatically",
 		Long: `Run an SSH agent that offers a shoossh certificate and renews it before it
-expires. Sign in once with 'shoosh login'; the agent then gets a fresh PoP
+expires. Sign in once with 'shoossh login'; the agent then gets a fresh PoP
 access token and certificate shortly before each one expires, for as long as
 the refresh token lasts. If the refresh token stops working, the agent waits
-for a new 'shoosh login' and carries on without a restart.
+for a new 'shoossh login' and carries on without a restart.
 
 The key never leaves the agent: ssh asks the agent to sign each login.
 
@@ -39,7 +39,7 @@ Point ssh at the agent:
             (or IdentityAgent \\.\pipe\shoossh-agent in ~/.ssh/config)
   Linux:    export SSH_AUTH_SOCK=<socket shown at startup>`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			logger := log.New(cmd.ErrOrStderr(), "shoosh agent: ", log.LstdFlags)
+			logger := log.New(cmd.ErrOrStderr(), "shoossh agent: ", log.LstdFlags)
 			return runAgent(cmd.Context(), g, opts, logger, func(address string, _ *agent.Renewer) {
 				fmt.Fprintf(cmd.OutOrStdout(), "SSH_AUTH_SOCK=%s\n", address)
 			}, nil)
@@ -73,7 +73,7 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	}
 	key, err := openKey(g)
 	if err != nil {
-		return fmt.Errorf("load key (run 'shoosh login' first): %w", err)
+		return fmt.Errorf("load key (run 'shoossh login' first): %w", err)
 	}
 	a, err := agent.New(key)
 	if err != nil {
@@ -144,7 +144,7 @@ func logStatus(logger *log.Logger, s agent.Status, last agent.State) {
 			s.Identity, s.CertExpires.Local().Format(time.Kitchen), s.NextAttempt.Local().Format(time.Kitchen))
 	case agent.StateSignInRequired:
 		if last != s.State { // once, not every minute
-			logger.Printf("%s. Run 'shoosh login'; the agent will pick it up.", s.LastError)
+			logger.Printf("%s. Run 'shoossh login'; the agent will pick it up.", s.LastError)
 		}
 	default:
 		logger.Printf("%s: %s; retrying at %s", s.State, s.LastError, s.NextAttempt.Local().Format(time.Kitchen))
@@ -152,7 +152,7 @@ func logStatus(logger *log.Logger, s agent.Status, last agent.State) {
 }
 
 // issuer returns the agent's way of getting a new certificate. It reloads the
-// session each time, so a new 'shoosh login' is picked up without a restart.
+// session each time, so a new 'shoossh login' is picked up without a restart.
 func issuer(g *globalFlags, principals []string) func(context.Context) (*agent.Issued, error) {
 	var deadRefreshToken string // the refresh token Entra last refused
 	return func(ctx context.Context) (*agent.Issued, error) {

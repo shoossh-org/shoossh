@@ -1,5 +1,5 @@
 // Package tray decides what the shoossh tray icon shows, and draws its icons.
-// It has no GUI code, so it can be tested anywhere; cmd/shoosh puts it on
+// It has no GUI code, so it can be tested anywhere; cmd/shoossh puts it on
 // screen.
 package tray
 

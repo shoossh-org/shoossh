@@ -144,7 +144,7 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 		// A request without our state didn't come from this sign-in: reject
 		// it, and keep waiting for the real callback.
 		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
-			http.Error(w, "This sign-in link has expired or belongs to another sign-in. Start again from shoosh.", http.StatusBadRequest)
+			http.Error(w, "This sign-in link has expired or belongs to another sign-in. Start again from shoossh.", http.StatusBadRequest)
 			return
 		}
 		exchanged.Lock()
@@ -161,7 +161,7 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 		}
 		tokens, err := rp.CodeExchange[*oidc.IDTokenClaims](r.Context(), q.Get("code"), relyingParty, exchangeOpts...)
 		if err != nil {
-			http.Error(w, "Sign-in failed. See shoosh for details.", http.StatusBadGateway)
+			http.Error(w, "Sign-in failed. See shoossh for details.", http.StatusBadGateway)
 			sendErr(fmt.Errorf("sign-in failed: code exchange: %w", err))
 			return
 		}

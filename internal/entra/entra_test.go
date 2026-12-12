@@ -17,7 +17,7 @@ import (
 	"github.com/shoossh-org/shoosh/internal/dpop"
 )
 
-const apiScope = "api://shoosh-ssh/ssh.login"
+const apiScope = "api://shoossh-ssh/ssh.login"
 
 func newProver(t *testing.T) *dpop.Prover {
 	t.Helper()
@@ -151,7 +151,7 @@ func TestSHRLoginThenAPIToken(t *testing.T) {
 	}
 }
 
-// Entra may ignore the PoP request and issue bearer tokens. shoosh must say so
+// Entra may ignore the PoP request and issue bearer tokens. shoossh must say so
 // rather than pass off a bearer token as bound.
 func TestBearerDowngradeIsReported(t *testing.T) {
 	f := newFakeEntra(t, "") // server ignores DPoP

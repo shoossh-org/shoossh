@@ -1,7 +1,7 @@
-// Package keystore holds the proof-of-possession key that shoosh binds its
+// Package keystore holds the proof-of-possession key that shoossh binds its
 // tokens to.
 //
-// This is the software stand-in for the TPM. Everything else in shoosh uses the
+// This is the software stand-in for the TPM. Everything else in shoossh uses the
 // key only as a crypto.Signer, so a Windows CNG / Platform Crypto Provider
 // signer can replace it without changing the login or token code.
 package keystore

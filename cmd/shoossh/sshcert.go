@@ -45,7 +45,7 @@ Run it again for a new certificate when the token expires.`,
 				return err
 			}
 			if _, ok := key.(*ecdsa.PrivateKey); !ok {
-				return errors.New("the key is in the TPM and can't be written to a file; run 'shoosh agent' instead, which signs SSH logins with it")
+				return errors.New("the key is in the TPM and can't be written to a file; run 'shoossh agent' instead, which signs SSH logins with it")
 			}
 			principals, err = defaultPrincipals(principals)
 			if err != nil {
@@ -91,7 +91,7 @@ Run it again for a new certificate when the token expires.`,
 		},
 	}
 	f := cmd.Flags()
-	f.StringSliceVar(&apiScopes, "api-scope", splitEnv("SHOOSH_API_SCOPE"), "API scope to request (defaults to the last one used)")
+	f.StringSliceVar(&apiScopes, "api-scope", splitEnv("SHOOSSH_API_SCOPE"), "API scope to request (defaults to the last one used)")
 	f.StringSliceVar(&principals, "principal", nil, "Unix account name(s) the certificate may log in as (default: the current user)")
 	f.StringVar(&out, "out", "~/.ssh/id_shoossh", "path of the SSH private key; the certificate is written next to it")
 	return cmd

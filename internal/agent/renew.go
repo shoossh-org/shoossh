@@ -37,7 +37,7 @@ const (
 	StateSignInRequired State = "sign-in required"
 )
 
-// Status is written to a file after every renewal attempt, for 'shoosh
+// Status is written to a file after every renewal attempt, for 'shoossh
 // status' and, later, the tray app.
 type Status struct {
 	State       State     `json:"state"`
@@ -158,7 +158,7 @@ func (r *Renewer) Step(ctx context.Context) time.Time {
 	case errors.Is(err, ErrSignInRequired):
 		// Issue is expected to answer this without calling Entra until the
 		// session changes, so checking every minute is cheap; it means a new
-		// 'shoosh login' is picked up within a minute.
+		// 'shoossh login' is picked up within a minute.
 		r.next = now.Add(signInRecheck)
 		r.status.State = StateSignInRequired
 		r.status.LastError = err.Error()
