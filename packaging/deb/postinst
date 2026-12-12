@@ -21,6 +21,8 @@ write_config() {
 	db_get shoossh-verifier/allow;         allow=$RET
 	db_get shoossh-verifier/require_roles; roles=$RET
 	db_get shoossh-verifier/upn_change_roles; upn_roles=$RET
+	db_get shoossh-verifier/login_groups;  login_groups=$RET
+	db_get shoossh-verifier/privileged_roles; privileged_roles=$RET
 	{
 		echo "# shoossh verifier configuration, read by 'shoossh verify'."
 		echo "# Written from the answers to 'dpkg-reconfigure shoossh-verifier'."
@@ -31,7 +33,9 @@ write_config() {
 		echo "tenant   $tenant"
 		for a in $(echo "$audiences" | tr ',' ' '); do echo "audience $a"; done
 		for c in $(echo "$clients" | tr ',' ' '); do echo "client   $c"; done
-		echo "scope    ssh.login"
+		if ! { [ -r "$CONF" ] && grep -Eq '^[[:space:]]*scope[[:space:]]' "$CONF" && ! grep -Eq '^[[:space:]]*scope[[:space:]]+ssh\.login[[:space:]]*(#.*)?$' "$CONF"; }; then
+			echo "scope    ssh.login"
+		fi
 		echo
 		echo "# allow <unix-account> <tenant-id>:<object-id> <upn>. Users can also list"
 		echo "# identities allowed to log in as them in ~/.shoossh/authorized_identities."
@@ -54,6 +58,28 @@ write_config() {
 			echo
 			echo "# Tokens must hold at least one of these app roles."
 			for r in $(echo "$roles" | tr ',' ' '); do echo "require_role $r"; done
+		fi
+		if [ -n "$login_groups" ]; then
+			echo
+			echo "# shoossh may only log in to accounts in one of these groups."
+			for g in $(echo "$login_groups" | tr ',' ' '); do echo "login_group $g"; done
+		fi
+		if [ -n "$privileged_roles" ]; then
+			echo
+			echo "# Logging in to a privileged account (uid 0, a system account, or a"
+			echo "# member of sudo, wheel, docker and similar groups) needs one of these"
+			echo "# app roles. privileged_group, privileged_user and privileged_uid_below"
+			echo "# change what counts as privileged."
+			for r in $(echo "$privileged_roles" | tr ',' ' '); do echo "privileged_role $r"; done
+		fi
+		# Settings the questions don't cover, kept from the current file.
+		if [ -r "$CONF" ]; then
+			kept=$(grep -E '^[[:space:]]*(privileged_group|privileged_user|privileged_uid_below|authorized_identities|identities_helper|issuer|jwks_uri|scope)[[:space:]]' "$CONF" | grep -Ev '^[[:space:]]*scope[[:space:]]+ssh\.login[[:space:]]*(#.*)?$' || true)
+			if [ -n "$kept" ]; then
+				echo
+				echo "# Kept from the previous file."
+				echo "$kept"
+			fi
 		fi
 		echo
 		echo "log      $LOG"
@@ -131,6 +157,10 @@ configure)
 	if ! getent passwd shoossh >/dev/null; then
 		adduser --system --group --home /nonexistent --no-create-home \
 			--gecos "shoossh token verifier" shoossh >/dev/null
+	fi
+	# For login_group: the accounts shoossh may log in to, when that's on.
+	if ! getent group shoossh-users >/dev/null; then
+		addgroup --system shoossh-users >/dev/null
 	fi
 
 	install -d -o root -g root -m 755 "$CONF_DIR"

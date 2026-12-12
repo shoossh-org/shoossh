@@ -48,6 +48,9 @@ type Verifier struct {
 	// UserRules are the identities from the authorized_identities file of
 	// the user being logged in as, read by the caller.
 	UserRules []UserRule
+	// Account is the account being logged in as, looked up by the caller
+	// when Config.NeedsAccount.
+	Account *Account
 }
 
 // New returns a Verifier for cfg.
@@ -69,6 +72,8 @@ type Result struct {
 	// Note is set when the UPN didn't match but an upn_change_role let the
 	// user in anyway, for the log.
 	Note string
+	// Privileged says why the account counts as privileged, or "".
+	Privileged string
 }
 
 // Claims are the access token claims the verifier uses. Entra v1 and v2
@@ -152,6 +157,10 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 	if err != nil {
 		return nil, err
 	}
+	privileged, err := v.checkAccount(user, identity, claims)
+	if err != nil {
+		return nil, err
+	}
 	keyLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert.Key)))
 	return &Result{
 		Line:     fmt.Sprintf("cert-authority,principals=%q %s", user, keyLine),
@@ -161,6 +170,8 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 		Expires:  time.Unix(claims.Expiry, 0),
 		Rule:     rule,
 		Note:     note,
+		// Privileged says why the account counts as privileged, if it does.
+		Privileged: privileged,
 	}, nil
 }
 

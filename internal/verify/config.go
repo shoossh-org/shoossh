@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/shoossh-org/shoossh/internal/authid"
@@ -26,6 +27,11 @@ const DefaultConfigPath = "/etc/shoossh/verifier.conf"
 //	identities_helper /usr/libexec/shoossh/read-identities (default)
 //	require_role <app role>                                (optional, repeatable)
 //	upn_change_role <app role>                             (optional, repeatable)
+//	login_group <group>                                    (optional, repeatable)
+//	privileged_role <app role>                             (optional, repeatable)
+//	privileged_group <group>                               (optional, repeatable)
+//	privileged_user <unix-user>                            (optional, repeatable)
+//	privileged_uid_below <uid>                             (default UID_MIN, or 1000)
 //	log       /var/log/shoossh.log                         (optional)
 //	cache     /var/cache/shoossh                           (optional)
 //
@@ -53,6 +59,16 @@ const DefaultConfigPath = "/etc/shoossh/verifier.conf"
 // Without it, the verifier reads the file itself, which works where the
 // shoossh user can.
 //
+// Two restrictions limit which accounts shoossh may log in to at all,
+// whatever the grants say. With login_group, the account must be a member
+// of one of the groups: a host-side opt-in. With privileged_role, logging
+// in to a privileged account needs the token to hold one of the roles:
+// assigned per person in Entra, so it can be time-limited with PIM and
+// withdrawn centrally. Privileged means uid 0, a system account (uid below
+// privileged_uid_below, by default UID_MIN from /etc/login.defs), a member
+// of a privileged_group (by default sudo, wheel, docker and the other
+// groups in DefaultPrivilegedGroups), or a privileged_user.
+//
 // With require_role, a token must also hold at least one of the listed app
 // roles (from the roles claim, matched exactly) to log in at all: a gate on
 // top of the grants, such as keeping production hosts to a production role.
@@ -75,10 +91,20 @@ type Config struct {
 	// UPNChangeRoles: a token holding one of these app roles may log in
 	// with a UPN that doesn't match its grant's.
 	UPNChangeRoles []string
-	Issuers        []string
-	JWKSURI        string
-	LogPath        string
-	CacheDir       string
+	// LoginGroups: if set, the account must be in one of these groups.
+	LoginGroups []string
+	// PrivilegedRoles: if set, privileged accounts need one of these roles.
+	PrivilegedRoles []string
+	// PrivilegedGroups replaces DefaultPrivilegedGroups if set.
+	PrivilegedGroups []string
+	PrivilegedUsers  []string
+	// UIDMin: accounts with a lower uid are system accounts, so privileged.
+	// 0 until set by privileged_uid_below or the caller, from login.defs.
+	UIDMin   int
+	Issuers  []string
+	JWKSURI  string
+	LogPath  string
+	CacheDir string
 }
 
 // Rule allows an identity to log in as a Unix user.
@@ -169,6 +195,23 @@ func ParseConfig(r io.Reader) (*Config, error) {
 			c.RequireRoles = append(c.RequireRoles, f[1])
 		case "upn_change_role":
 			c.UPNChangeRoles = append(c.UPNChangeRoles, f[1])
+		case "login_group":
+			c.LoginGroups = append(c.LoginGroups, f[1])
+		case "privileged_role":
+			c.PrivilegedRoles = append(c.PrivilegedRoles, f[1])
+		case "privileged_group":
+			c.PrivilegedGroups = append(c.PrivilegedGroups, f[1])
+		case "privileged_user":
+			if !validPrincipal(f[1]) {
+				return nil, fmt.Errorf("line %d: %q is not a valid Unix user name", n, f[1])
+			}
+			c.PrivilegedUsers = append(c.PrivilegedUsers, f[1])
+		case "privileged_uid_below":
+			uid, err := strconv.Atoi(f[1])
+			if err != nil || uid < 1 {
+				return nil, fmt.Errorf("line %d: privileged_uid_below takes a uid, such as 1000", n)
+			}
+			c.UIDMin = uid
 		case "issuer":
 			c.Issuers = append(c.Issuers, f[1])
 		case "jwks_uri":

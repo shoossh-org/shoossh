@@ -20,6 +20,8 @@ if [ -r "$CONF" ]; then
 	db_set shoossh-verifier/clients "$(directive client)"
 	db_set shoossh-verifier/require_roles "$(directive require_role)"
 	db_set shoossh-verifier/upn_change_roles "$(directive upn_change_role)"
+	db_set shoossh-verifier/login_groups "$(directive login_group)"
+	db_set shoossh-verifier/privileged_roles "$(directive privileged_role)"
 	# Grants aren't asked about, but the file is rewritten from the
 	# answers, so carry every allow line over as it is, old formats
 	# included: an invalid one then fails the check in postinst, which
@@ -51,14 +53,16 @@ ask() {
 }
 
 STATE=1
-while [ "$STATE" -ge 1 ] && [ "$STATE" -le 6 ]; do
+while [ "$STATE" -ge 1 ] && [ "$STATE" -le 8 ]; do
 	case "$STATE" in
 	1) ask high shoossh-verifier/tenant ;;
 	2) ask high shoossh-verifier/audiences ;;
 	3) ask medium shoossh-verifier/clients ;;
 	4) ask medium shoossh-verifier/require_roles ;;
 	5) ask medium shoossh-verifier/upn_change_roles ;;
-	6) ask medium shoossh-verifier/configure_sshd ;;
+	6) ask medium shoossh-verifier/login_groups ;;
+	7) ask medium shoossh-verifier/privileged_roles ;;
+	8) ask medium shoossh-verifier/configure_sshd ;;
 	esac
 	if ! db_go; then
 		STATE=$((STATE - 1))
@@ -110,6 +114,25 @@ while [ "$STATE" -ge 1 ] && [ "$STATE" -le 6 ]; do
 			*=*|role:*)
 				invalid "\"$role\" isn't an app role value. Enter just the values, such as SSH.UPNChange, separated by spaces."
 				db_fset shoossh-verifier/upn_change_roles seen false
+				continue 2 ;;
+			esac
+		done ;;
+	6)
+		db_get shoossh-verifier/login_groups
+		for group in $(echo "$RET" | tr ',' ' '); do
+			if ! echo "$group" | grep -Eq "$PRINCIPAL"; then
+				invalid "\"$group\" isn't a valid group name."
+				db_fset shoossh-verifier/login_groups seen false
+				continue 2
+			fi
+		done ;;
+	7)
+		db_get shoossh-verifier/privileged_roles
+		for role in $(echo "$RET" | tr ',' ' '); do
+			case "$role" in
+			*=*|role:*)
+				invalid "\"$role\" isn't an app role value. Enter just the values, such as SSH.Privileged, separated by spaces."
+				db_fset shoossh-verifier/privileged_roles seen false
 				continue 2 ;;
 			esac
 		done ;;

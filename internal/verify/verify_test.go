@@ -390,3 +390,93 @@ func TestUPNWithoutChangeRole(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// login_group: shoossh may only log in to accounts in the group.
+func TestLoginGroup(t *testing.T) {
+	f := newFixture(t, "login_group shoossh-users\n")
+	c := f.v1Claims()
+	f.v.Account = &Account{Name: "root", UID: 0, Groups: []string{"root"}}
+	if _, err := f.check("root", c); err == nil || !strings.Contains(err.Error(), "isn't in the group shoossh-users") {
+		t.Errorf("root not in the group: %v", err)
+	}
+	f.v.Account.Groups = append(f.v.Account.Groups, "shoossh-users")
+	if _, err := f.check("root", c); err != nil {
+		t.Errorf("root in the group: %v", err)
+	}
+	// Facts about another account never count.
+	f.v.Account = &Account{Name: "claude", UID: 1001, Groups: []string{"shoossh-users"}}
+	if _, err := f.check("root", c); err == nil || !strings.Contains(err.Error(), "couldn't look up") {
+		t.Errorf("account mix-up: %v", err)
+	}
+	// Without the lookup, the restriction fails closed.
+	f.v.Account = nil
+	if _, err := f.check("root", c); err == nil {
+		t.Error("let in with no account information")
+	}
+}
+
+// privileged_role: privileged accounts need the role; others don't.
+func TestPrivilegedRole(t *testing.T) {
+	f := newFixture(t, "privileged_role SSH.Privileged\nallow alice "+tenant+":"+userOID+" "+userUPN+"\n")
+	c := f.v1Claims()
+	for _, a := range []*Account{
+		{Name: "root", UID: 0},
+		{Name: "root", UID: 999, Groups: []string{"daemon"}},              // system account
+		{Name: "root", UID: 1001, Groups: []string{"alice", "docker"}},    // root-equivalent group
+		{Name: "root", UID: 1001, Groups: []string{"alice", "sudo", "x"}}, // sudo
+	} {
+		f.v.Account = a
+		_, err := f.check("root", c)
+		if err == nil || !strings.Contains(err.Error(), "privileged account") || !strings.Contains(err.Error(), "SSH.Privileged") {
+			t.Errorf("%+v without the role: %v", a, err)
+		}
+	}
+	c["roles"] = []string{"SSH.Privileged"}
+	f.v.Account = &Account{Name: "root", UID: 0}
+	res, err := f.check("root", c)
+	if err != nil || res.Privileged != "uid 0" {
+		t.Errorf("root with the role: %+v, %v", res, err)
+	}
+	// An ordinary account needs no role.
+	delete(c, "roles")
+	f.v.Account = &Account{Name: "alice", UID: 1001, Groups: []string{"alice", "users"}}
+	if res, err := f.check("alice", c); err != nil || res.Privileged != "" {
+		t.Errorf("ordinary account: %+v, %v", res, err)
+	}
+}
+
+// The privileged definition can be changed.
+func TestPrivilegedSettings(t *testing.T) {
+	f := newFixture(t, "privileged_role SSH.Privileged\nprivileged_group ops\nprivileged_user claude\nprivileged_uid_below 500\n")
+	c := f.v1Claims()
+	cases := []struct {
+		a    Account
+		want string
+	}{
+		{Account{Name: "claude", UID: 1001}, "listed as a privileged_user"},
+		{Account{Name: "claude", UID: 600}, "listed as a privileged_user"},
+		{Account{Name: "claude", UID: 499}, "system account, uid 499 below 500"},
+	}
+	for _, tc := range cases {
+		f.v.Account = &tc.a
+		if _, err := f.check("claude", c); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%+v: %v", tc.a, err)
+		}
+	}
+	// privileged_group replaces the default list: sudo alone no longer counts.
+	f2 := newFixture(t, "privileged_role SSH.Privileged\nprivileged_group ops\n")
+	c = f2.v1Claims()
+	f2.v.Account = &Account{Name: "claude", UID: 1001, Groups: []string{"sudo"}}
+	if _, err := f2.check("claude", c); err != nil {
+		t.Errorf("sudo with a replaced list: %v", err)
+	}
+	f2.v.Account.Groups = []string{"ops"}
+	if _, err := f2.check("claude", c); err == nil || !strings.Contains(err.Error(), "member of ops") {
+		t.Errorf("ops: %v", err)
+	}
+	for _, bad := range []string{"privileged_uid_below x", "privileged_uid_below 0", "privileged_user r\"x"} {
+		if _, err := ParseConfig(strings.NewReader("tenant " + tenant + "\naudience a\n" + bad + "\n")); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

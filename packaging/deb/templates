@@ -54,6 +54,27 @@ Description: App role that relaxes the UPN check (optional):
  renamed user in Entra while their grants are fixed, then remove it. For
  example SSH.UPNChange. Leave this empty for no way round the check.
 
+Template: shoossh-verifier/login_groups
+Type: string
+Default:
+Description: Only allow shoossh logins to accounts in this group (optional):
+ If set, shoossh may only log in to accounts that are members of this
+ group, whatever the grants say: a way to opt accounts in on this host.
+ The package creates the group shoossh-users for this; add an account to
+ it with 'usermod -aG shoossh-users <account>', root included if root
+ should be reachable. Leave this empty to allow any account with a grant.
+
+Template: shoossh-verifier/privileged_roles
+Type: string
+Default:
+Description: App role needed for privileged accounts (optional):
+ If set, logging in to a privileged account needs the token to hold one
+ of these app roles, assigned per person in Entra (and time-limited with
+ PIM, if you use it). Privileged means root or any uid 0 account, a system
+ account (uid below UID_MIN in /etc/login.defs), or a member of sudo,
+ wheel, admin, adm, docker, lxd, libvirt, disk, shadow or staff. For
+ example SSH.Privileged. Leave this empty for no extra check.
+
 Template: shoossh-verifier/configure_sshd
 Type: boolean
 Default: true

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shoossh-org/shoossh/internal/authid"
 	"github.com/shoossh-org/shoossh/internal/verify"
 	"github.com/spf13/cobra"
 )
@@ -67,6 +68,12 @@ With --check-config, it only reads the configuration and reports any error.`,
 			v := verify.New(cfg)
 			var notes []string
 			v.UserRules, notes = userRules(cmd.Context(), cfg, user)
+			if cfg.NeedsAccount() {
+				var err error
+				if v.Account, err = lookupAccount(cfg, user); err != nil {
+					notes = append(notes, "account lookup: "+err.Error())
+				}
+			}
 			for _, n := range notes {
 				logger.Printf("user=%s %s", user, n)
 			}
@@ -81,8 +88,12 @@ With --check-config, it only reads the configuration and reports any error.`,
 			if res.Note != "" {
 				logger.Printf("NOTE user=%s identity=%s: %s", res.User, res.Identity, res.Note)
 			}
-			logger.Printf("ALLOW user=%s identity=%s upn=%s rule=%q token_expires=%s",
-				res.User, res.Identity, res.Name, res.Rule, res.Expires.UTC().Format(time.RFC3339))
+			privileged := ""
+			if res.Privileged != "" {
+				privileged = fmt.Sprintf(" privileged=%q", res.Privileged)
+			}
+			logger.Printf("ALLOW user=%s identity=%s upn=%s rule=%q%s token_expires=%s",
+				res.User, res.Identity, res.Name, res.Rule, privileged, res.Expires.UTC().Format(time.RFC3339))
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), res.Line)
 			return err
 		},
@@ -109,6 +120,28 @@ func printConfigSummary(out io.Writer, path string, c *verify.Config) {
 	for _, r := range c.Allow {
 		fmt.Fprintf(out, "  allow:      %s (%s) as %s\n", r.Identity, r.UPN, r.Principal)
 	}
+	if len(c.LoginGroups) > 0 {
+		fmt.Fprintf(out, "  accounts:   only members of %s\n", strings.Join(c.LoginGroups, " or "))
+	}
+	if len(c.PrivilegedRoles) > 0 {
+		groups := c.PrivilegedGroups
+		if groups == nil {
+			groups = verify.DefaultPrivilegedGroups
+		}
+		uidMin := c.UIDMin
+		if uidMin == 0 {
+			uidMin, _ = authid.UIDMin(loginDefs)
+		}
+		if uidMin == 0 {
+			uidMin = verify.DefaultUIDMin
+		}
+		fmt.Fprintf(out, "  privileged: need the role %s; privileged means uid 0, uid below %d, groups %s",
+			strings.Join(c.PrivilegedRoles, " or "), uidMin, strings.Join(groups, " "))
+		if len(c.PrivilegedUsers) > 0 {
+			fmt.Fprintf(out, ", or %s", strings.Join(c.PrivilegedUsers, " "))
+		}
+		fmt.Fprintln(out)
+	}
 	if len(c.UPNChangeRoles) > 0 {
 		fmt.Fprintf(out, "  UPN check:  on; tokens with the role %s may log in with a changed UPN\n", strings.Join(c.UPNChangeRoles, " or "))
 	} else {
@@ -131,4 +164,26 @@ func verifyLogger(stderr io.Writer, path string) *log.Logger {
 		}
 	}
 	return log.New(w, "shoossh verify: ", log.LstdFlags)
+}
+
+// loginDefs is where UID_MIN comes from; a variable for tests.
+var loginDefs = "/etc/login.defs"
+
+// lookupAccount finds the uid and groups of the account being logged in
+// as, for login_group and privileged_role, and fills in UID_MIN.
+func lookupAccount(cfg *verify.Config, user string) (*verify.Account, error) {
+	if cfg.UIDMin == 0 {
+		if uid, ok := authid.UIDMin(loginDefs); ok {
+			cfg.UIDMin = uid
+		}
+	}
+	_, uid, err := authid.Lookup(user)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := authid.Groups(user)
+	if err != nil {
+		return nil, err
+	}
+	return &verify.Account{Name: user, UID: uid, Groups: groups}, nil
 }

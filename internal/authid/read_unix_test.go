@@ -131,3 +131,25 @@ func TestUnsafeAuthorizedIdentities(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupsAndUIDMin(t *testing.T) {
+	u := os.Getenv("USER")
+	if u == "" {
+		t.Skip("no USER")
+	}
+	groups, err := Groups(u)
+	if err != nil || len(groups) == 0 {
+		t.Fatalf("Groups(%s) = %v, %v", u, groups, err)
+	}
+	if _, err := Groups("no-such-user-shoossh"); err == nil {
+		t.Error("Groups of a missing user succeeded")
+	}
+	defs := filepath.Join(t.TempDir(), "login.defs")
+	os.WriteFile(defs, []byte("# comment\nUID_MAX\t\t60000\nUID_MIN\t\t\t 500\n"), 0o644)
+	if uid, ok := UIDMin(defs); !ok || uid != 500 {
+		t.Errorf("UIDMin = %d, %v", uid, ok)
+	}
+	if _, ok := UIDMin(filepath.Join(t.TempDir(), "missing")); ok {
+		t.Error("UIDMin of a missing file")
+	}
+}

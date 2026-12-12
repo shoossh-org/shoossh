@@ -243,9 +243,9 @@ packaging/deb/build.sh amd64 arm64        # writes dist/*.deb; needs Go and dpkg
 sudo apt install ./dist/shoossh_<version>_amd64.deb ./dist/shoossh-verifier_<version>_all.deb
 ```
 
-`shoossh` installs the program as `/usr/bin/shoossh`. `shoossh-verifier` asks about the host: the Entra tenant ID, the API's audiences, optionally the allowed client app IDs, any required app roles, and the role that relaxes the UPN check. It doesn't ask who may log in: that's up to each account's `~/.shoossh/authorized_identities` (see below), or `allow` lines you add to `verifier.conf` yourself. It checks each answer and asks again if one is invalid. Then it:
+`shoossh` installs the program as `/usr/bin/shoossh`. `shoossh-verifier` asks about the host: the Entra tenant ID, the API's audiences, optionally the allowed client app IDs, any required app roles, the role that relaxes the UPN check, the login group, and the role privileged accounts need. It doesn't ask who may log in: that's up to each account's `~/.shoossh/authorized_identities` (see below), or `allow` lines you add to `verifier.conf` yourself. It checks each answer and asks again if one is invalid. Then it:
 
-- creates the `shoossh` system user, `/var/cache/shoossh` and `/var/log/shoossh.log` (rotated weekly);
+- creates the `shoossh` system user, the `shoossh-users` group, `/var/cache/shoossh` and `/var/log/shoossh.log` (rotated weekly);
 - installs `/etc/sudoers.d/shoossh`, which lets the verifier run the small `read-identities` helper as root, for users' `authorized_identities` files (see below);
 - writes `/etc/shoossh/verifier.conf`, checked with `shoossh verify --check-config` first. If the check fails, for example because of an `allow` line in an old format, it leaves the file as it was and says which line to fix. If you edit the file by hand, your changes are kept: a later upgrade asks before replacing them, and reconfiguring starts from what's in the file;
 - adds `/etc/ssh/sshd_config.d/shoossh.conf` and reloads `sshd`, if you agree. It doesn't add it if `sshd` already has another `AuthorizedKeysCommand`, because `sshd` uses only the first one and this would silently replace it. It removes it again if `sshd -t` rejects the result. Removing the package takes it out.
@@ -258,6 +258,8 @@ shoossh-verifier shoossh-verifier/audiences string api://shoossh-ssh <api-applic
 shoossh-verifier shoossh-verifier/clients string <client-application-id>
 shoossh-verifier shoossh-verifier/require_roles string SSH.Prod
 shoossh-verifier shoossh-verifier/upn_change_roles string SSH.UPNChange
+shoossh-verifier shoossh-verifier/login_groups string shoossh-users
+shoossh-verifier shoossh-verifier/privileged_roles string SSH.Privileged
 shoossh-verifier shoossh-verifier/configure_sshd boolean true
 ```
 
@@ -304,6 +306,10 @@ allow    alice  <directory-tenant-id>:<alice's-object-id> alice@example.com
 # optional: tokens holding this app role may log in with a changed UPN
 upn_change_role SSH.UPNChange
 
+# optional: only accounts in this group; privileged accounts need this role
+login_group     shoossh-users
+privileged_role SSH.Privileged
+
 # optional: only tokens holding one of these app roles may log in at all
 require_role SSH.Prod
 
@@ -346,6 +352,19 @@ Identity:       <tenant-id>:<object-id> you@example.com
 The rules are those of `sshd`'s `StrictModes`: the home folder, `.shoossh` and the file must be owned by the user or root and not writable by group or others, and `.shoossh` and the file can't be symlinks. Otherwise the file is ignored, and the log says why. Lines that aren't identities are skipped and reported by line number, without their contents. `authorized_identities no` in `verifier.conf` turns these files off.
 
 The verifier never runs as root; it refuses to. Home folders are often private (`/root` always is), so it reads these files through a separate, small helper, `/usr/libexec/shoossh/read-identities`, which `/etc/sudoers.d/shoossh` lets the `shoossh` user run as root. The helper takes only a user name, looks the user up with `getent`, opens each folder with `O_NOFOLLOW` and checks it on the open file, so nothing can be swapped in between the check and the read, and prints only the valid identity and UPN pairs. It never handles tokens, keys or the network, and the verifier checks its output again. Without sudo, the verifier reads the file itself, which works when the `shoossh` user can.
+
+**Limiting which accounts shoossh can reach.** Two optional settings apply before any grant counts, so a grant alone can't reach an account the host hasn't opened up:
+
+- `login_group <group>`: shoossh may only log in to accounts in one of these groups, as primary or supplementary group. The package creates `shoossh-users` for this. Root is reachable only if root is in the group (`usermod -aG shoossh-users root`), a deliberate step on each host.
+- `privileged_role <app role>`: logging in to a privileged account needs the token to hold this Entra app role, such as `SSH.Privileged`. Because it's assigned per person in Entra, it can be time-limited with PIM and withdrawn everywhere at once. Privileged means:
+  - root, or any account with uid 0;
+  - a system account: uid below `UID_MIN` from `/etc/login.defs`, usually 1000 (`privileged_uid_below` overrides it);
+  - a member of a group that gives root or root's secrets: `root sudo wheel admin adm docker lxd libvirt disk shadow staff`. `privileged_group`, repeatable, replaces that list;
+  - an account listed with `privileged_user`. Use this for accounts that get sudo through a `sudoers` line naming them directly, which the verifier can't read.
+
+The verifier looks up the account's uid and groups through NSS (`getent`, `id`), so LDAP and SSSD accounts work, and no root is needed. If the lookup fails, the login is refused. Each `ALLOW` of a privileged account logs why it counts as privileged.
+
+So with both on, logging in as root takes a grant, root in `shoossh-users` on that host, and the `SSH.Privileged` role in Entra.
 
 **App roles.** To be able to withdraw access centrally in Entra, on top of the hosts' grants, define app roles on the **API's** app registration (*App roles*, allowed member types *Users/Groups*). Give each a value such as `SSH.Admin` or `SSH.Prod`. Then assign users or groups to them under the API's *Enterprise application* → *Users and groups*. Assigning groups needs Entra ID P1. Entra puts the assigned roles in the access token's `roles` claim, in v1 and v2 tokens alike. The verifier uses them as a gate: `require_role <value>`, repeatable, makes a host refuse any token that holds none of the listed roles, whatever the grants say. It doesn't let anyone in by itself: a user needs a grant as well. Give production hosts `require_role SSH.Prod`, and someone granted a login there still can't use it once the role is removed in Entra.
 

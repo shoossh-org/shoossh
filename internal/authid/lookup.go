@@ -71,3 +71,45 @@ func ReadUser(name string) (rules []Rule, warnings []string, err error) {
 	}
 	return ReadAuthorizedIdentities(home, uid, DefaultPath)
 }
+
+// Groups returns the names of every group name belongs to, primary group
+// included. It asks id(1), which uses NSS, so LDAP and SSSD groups count;
+// no root is needed.
+func Groups(name string) ([]string, error) {
+	if !ValidUser(name) {
+		return nil, fmt.Errorf("invalid user name %q", name)
+	}
+	for _, id := range []string{"/usr/bin/id", "/bin/id"} {
+		if _, err := os.Stat(id); err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, id, "-Gn", "--", name)
+		cmd.Env = []string{}
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("id -Gn %s: %w", name, err)
+		}
+		return strings.Fields(string(out)), nil
+	}
+	return nil, errors.New("no id command to look up groups")
+}
+
+// UIDMin reads UID_MIN from a login.defs file: the first ordinary user's
+// uid. ok is false if the file or the setting is missing.
+func UIDMin(loginDefs string) (uid int, ok bool) {
+	data, err := os.ReadFile(loginDefs)
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "UID_MIN" {
+			if n, err := strconv.Atoi(f[1]); err == nil && n > 0 {
+				return n, true
+			}
+		}
+	}
+	return 0, false
+}
