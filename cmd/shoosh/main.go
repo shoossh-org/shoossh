@@ -33,10 +33,22 @@ type globalFlags struct {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := newRootCmd().ExecuteContext(ctx); err != nil {
+	root := newRootCmd()
+	if args := os.Args[1:]; isTrayBinary(os.Args[0]) && (len(args) == 0 || strings.HasPrefix(args[0], "-")) {
+		// shoosh-tray.exe, started at logon: the tray is its default command.
+		root.SetArgs(append([]string{"tray"}, args...))
+	}
+	if err := root.ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "shoosh:", err)
 		os.Exit(1)
 	}
+}
+
+// isTrayBinary reports whether the program is called shoosh-tray, as the
+// Windows GUI build is.
+func isTrayBinary(arg0 string) bool {
+	name := strings.ToLower(filepath.Base(arg0))
+	return strings.TrimSuffix(name, ".exe") == "shoosh-tray"
 }
 
 func newRootCmd() *cobra.Command {
@@ -48,7 +60,7 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().StringVar(&g.dir, "dir", defaultDir(), "directory for the key and session files")
-	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newAgentCmd(g), newStatusCmd(g), newVerifyCmd())
+	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newAgentCmd(g), newStatusCmd(g), newTrayCmd(g), newVerifyCmd())
 	return root
 }
 
@@ -99,62 +111,12 @@ With --api-scope, also runs step 2 and prints the API access token.`,
 			if err != nil {
 				return err
 			}
-			key, created, note, err := keystore.OpenOrCreate(g.dir, store)
+			s, prover, err := signIn(cmd.Context(), g, signInOptions{
+				tenant: tenant, clientID: clientID, scheme: scheme, prompt: prompt,
+				store: store, apiScopes: apiScopes, browser: !noBrowser, out: cmd.ErrOrStderr(),
+			})
 			if err != nil {
 				return err
-			}
-			prover, err := dpop.NewProver(key.Signer)
-			if err != nil {
-				return err
-			}
-			stderr := cmd.ErrOrStderr()
-			if note != "" {
-				fmt.Fprintf(stderr, "Key: %s\n", note)
-			}
-			if created {
-				fmt.Fprintf(stderr, "Created a new key, %s\n", key.Describe())
-			}
-			fmt.Fprintf(stderr, "Key thumbprint: %s\n", prover.Thumbprint())
-
-			cfg := entra.Config{
-				TenantID: tenant,
-				ClientID: clientID,
-				Scheme:   scheme,
-				Prompt:   prompt,
-				Out:      stderr,
-			}
-			if !noBrowser {
-				cfg.OpenURL = util.OpenUrl
-			}
-			res, err := entra.Login(cmd.Context(), cfg, prover)
-			if err != nil {
-				return err
-			}
-
-			s := &session.Session{
-				TenantID:      tenant,
-				ClientID:      clientID,
-				Issuer:        cfg.IssuerURL(),
-				Scheme:        string(scheme),
-				TokenEndpoint: res.TokenEndpoint,
-				KeyThumbprint: prover.Thumbprint(),
-				RefreshToken:  res.RefreshToken,
-				IDToken:       res.IDToken,
-				APIScopes:     apiScopes,
-				SignedInAt:    time.Now().UTC(),
-			}
-			if c := res.Claims; c != nil {
-				s.Subject = c.Subject
-				s.Name = c.Name
-				s.Username = c.PreferredUsername
-			}
-			if err := s.Save(g.sessionPath()); err != nil {
-				return fmt.Errorf("save session: %w", err)
-			}
-			fmt.Fprintf(stderr, "Signed in as %s\n", displayName(s))
-			if !res.PoPHonoured {
-				fmt.Fprintf(stderr, "Warning: Entra answered the sign-in with token_type %q, so it isn't honouring the %s scheme for this app.\n",
-					res.LoginTokenType, scheme)
 			}
 
 			if len(apiScopes) == 0 {
@@ -172,6 +134,77 @@ With --api-scope, also runs step 2 and prints the API access token.`,
 	f.BoolVar(&noBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
 	addTokenFlags(f, &apiScopes, &jsonOut, &allowUnbound)
 	return cmd
+}
+
+type signInOptions struct {
+	tenant, clientID string
+	scheme           entra.Scheme
+	prompt           string
+	store            keystore.Store
+	apiScopes        []string
+	browser          bool
+	out              io.Writer // progress and warnings
+}
+
+// signIn runs step 1 in the browser and saves the session.
+func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Session, *dpop.Prover, error) {
+	key, created, note, err := keystore.OpenOrCreate(g.dir, o.store)
+	if err != nil {
+		return nil, nil, err
+	}
+	prover, err := dpop.NewProver(key.Signer)
+	if err != nil {
+		return nil, nil, err
+	}
+	if note != "" {
+		fmt.Fprintf(o.out, "Key: %s\n", note)
+	}
+	if created {
+		fmt.Fprintf(o.out, "Created a new key, %s\n", key.Describe())
+	}
+	fmt.Fprintf(o.out, "Key thumbprint: %s\n", prover.Thumbprint())
+
+	cfg := entra.Config{
+		TenantID: o.tenant,
+		ClientID: o.clientID,
+		Scheme:   o.scheme,
+		Prompt:   o.prompt,
+		Out:      o.out,
+	}
+	if o.browser {
+		cfg.OpenURL = util.OpenUrl
+	}
+	res, err := entra.Login(ctx, cfg, prover)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	s := &session.Session{
+		TenantID:      o.tenant,
+		ClientID:      o.clientID,
+		Issuer:        cfg.IssuerURL(),
+		Scheme:        string(o.scheme),
+		TokenEndpoint: res.TokenEndpoint,
+		KeyThumbprint: prover.Thumbprint(),
+		RefreshToken:  res.RefreshToken,
+		IDToken:       res.IDToken,
+		APIScopes:     o.apiScopes,
+		SignedInAt:    time.Now().UTC(),
+	}
+	if c := res.Claims; c != nil {
+		s.Subject = c.Subject
+		s.Name = c.Name
+		s.Username = c.PreferredUsername
+	}
+	if err := s.Save(g.sessionPath()); err != nil {
+		return nil, nil, fmt.Errorf("save session: %w", err)
+	}
+	fmt.Fprintf(o.out, "Signed in as %s\n", displayName(s))
+	if !res.PoPHonoured {
+		fmt.Fprintf(o.out, "Warning: Entra answered the sign-in with token_type %q, so it isn't honouring the %s scheme for this app.\n",
+			res.LoginTokenType, o.scheme)
+	}
+	return s, prover, nil
 }
 
 func newTokenCmd(g *globalFlags) *cobra.Command {

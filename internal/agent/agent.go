@@ -24,11 +24,11 @@ var ErrReadOnly = errors.New("the shoossh agent is read-only")
 // certificate. The private key is used only through a crypto.Signer, so a
 // TPM-backed key works unchanged and never leaves the agent.
 type Agent struct {
-	signer ssh.Signer
-	now    func() time.Time
+	now func() time.Time
 
-	mu   sync.RWMutex
-	cert *ssh.Certificate
+	mu     sync.RWMutex
+	signer ssh.Signer
+	cert   *ssh.Certificate
 }
 
 var _ sshagent.ExtendedAgent = (*Agent)(nil)
@@ -46,24 +46,48 @@ func New(key crypto.Signer) (*Agent, error) {
 // SetCertificate replaces the certificate the agent offers. The certificate
 // must be for the agent's key.
 func (a *Agent) SetCertificate(cert *ssh.Certificate) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if !bytes.Equal(cert.Key.Marshal(), a.signer.PublicKey().Marshal()) {
+		return errors.New("agent: certificate is for a different key")
+	}
+	a.cert = cert
+	return nil
+}
+
+// SetIdentity replaces both the key and the certificate, for when signing in
+// again created a new key (such as moving from a software key to the TPM).
+// The certificate must be for key.
+func (a *Agent) SetIdentity(key crypto.Signer, cert *ssh.Certificate) error {
+	signer, err := ssh.NewSignerFromSigner(key)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(cert.Key.Marshal(), signer.PublicKey().Marshal()) {
 		return errors.New("agent: certificate is for a different key")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.cert = cert
+	a.signer, a.cert = signer, cert
 	return nil
+}
+
+// identity returns the current certificate, if it hasn't expired, and the
+// key it is for.
+func (a *Agent) identity() (ssh.Signer, *ssh.Certificate) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.cert == nil || a.now().Unix() >= int64(a.cert.ValidBefore) {
+		return a.signer, nil
+	}
+	return a.signer, a.cert
 }
 
 // Certificate returns the current certificate, or nil if there is none or it
 // has expired.
 func (a *Agent) Certificate() *ssh.Certificate {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if a.cert == nil || a.now().Unix() >= int64(a.cert.ValidBefore) {
-		return nil
-	}
-	return a.cert
+	_, cert := a.identity()
+	return cert
 }
 
 // List implements agent.Agent. It offers only a current certificate; an
@@ -88,18 +112,18 @@ func (a *Agent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
 // SignWithFlags implements agent.ExtendedAgent. It signs only for the current
 // certificate or its key.
 func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
-	cert := a.Certificate()
+	signer, cert := a.identity()
 	if cert == nil {
 		return nil, errors.New("agent: no current shoossh certificate")
 	}
 	blob := key.Marshal()
-	if !bytes.Equal(blob, cert.Marshal()) && !bytes.Equal(blob, a.signer.PublicKey().Marshal()) {
+	if !bytes.Equal(blob, cert.Marshal()) && !bytes.Equal(blob, signer.PublicKey().Marshal()) {
 		return nil, errors.New("agent: unknown key")
 	}
 	if flags&(sshagent.SignatureFlagRsaSha256|sshagent.SignatureFlagRsaSha512) != 0 {
-		return nil, fmt.Errorf("agent: RSA signature flags requested for a %s key", a.signer.PublicKey().Type())
+		return nil, fmt.Errorf("agent: RSA signature flags requested for a %s key", signer.PublicKey().Type())
 	}
-	return a.signer.Sign(rand.Reader, data)
+	return signer.Sign(rand.Reader, data)
 }
 
 // Signers implements agent.Agent. The agent never hands out its key.

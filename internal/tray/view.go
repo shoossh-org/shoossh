@@ -1,0 +1,95 @@
+// Package tray decides what the shoossh tray icon shows, and draws its icons.
+// It has no GUI code, so it can be tested anywhere; cmd/shoosh puts it on
+// screen.
+package tray
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/shoossh-org/shoosh/internal/agent"
+)
+
+// Kind is the icon's state.
+type Kind int
+
+const (
+	// KindOK: a current certificate.
+	KindOK Kind = iota
+	// KindBusy: starting, or renewal failing while the certificate is
+	// still valid.
+	KindBusy
+	// KindAttention: no usable certificate; the user may need to act.
+	KindAttention
+	// KindStopped: no agent is running.
+	KindStopped
+)
+
+var kindNames = [...]string{"ok", "busy", "attention", "stopped"}
+
+func (k Kind) String() string { return kindNames[k] }
+
+// View is what the tray shows.
+type View struct {
+	Kind     Kind
+	Headline string // first menu line
+	Detail   string // second menu line
+	Tooltip  string // shown on hover
+	// SignInNeeded means the Sign in item should be offered prominently.
+	SignInNeeded bool
+}
+
+// maxTooltip is Windows' limit on a notification-area tooltip, less one for
+// the terminating NUL.
+const maxTooltip = 127
+
+// Describe turns the agent's status into what the tray shows. running says
+// whether an agent is answering; st may be nil before the first status.
+func Describe(st *agent.Status, running bool, now time.Time) View {
+	clock := func(t time.Time) string { return t.Local().Format("15:04") }
+	var v View
+	switch {
+	case !running:
+		v = View{Kind: KindStopped, Headline: "The shoossh agent isn't running",
+			Detail: "SSH logins with shoossh won't work"}
+	case st == nil || st.State == agent.StateStarting:
+		v = View{Kind: KindBusy, Headline: "Starting", Detail: "Getting a certificate"}
+	case st.State == agent.StateSignInRequired:
+		v = View{Kind: KindAttention, Headline: "Sign-in required",
+			Detail: "Choose Sign in to carry on", SignInNeeded: true}
+	case st.State == agent.StateOK && st.CertExpires.After(now):
+		v = View{Kind: KindOK, Headline: signedIn(st),
+			Detail: fmt.Sprintf("Certificate valid until %s, renews at %s", clock(st.CertExpires), clock(st.NextAttempt))}
+	case st.State == agent.StateRetrying && st.CertExpires.After(now):
+		v = View{Kind: KindBusy, Headline: signedIn(st),
+			Detail: fmt.Sprintf("Renewal failed, retrying at %s; certificate valid until %s", clock(st.NextAttempt), clock(st.CertExpires))}
+	case st.State == agent.StateRetrying:
+		v = View{Kind: KindAttention, Headline: "No certificate",
+			Detail: fmt.Sprintf("Renewal failed, retrying at %s", clock(st.NextAttempt))}
+	default: // ok but expired: the renewer hasn't run since, e.g. after sleep
+		v = View{Kind: KindBusy, Headline: "Certificate expired", Detail: "Renewing"}
+	}
+	v.Tooltip = truncate("shoossh: "+v.Headline+"\n"+v.Detail, maxTooltip)
+	return v
+}
+
+func signedIn(st *agent.Status) string {
+	if st.Identity == "" {
+		return "Signed in"
+	}
+	return "Signed in as " + st.Identity
+}
+
+// truncate shortens s to at most n bytes, on a rune boundary, with an
+// ellipsis.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	const ellipsis = "…"
+	cut := n - len(ellipsis)
+	for cut > 0 && (s[cut]&0xC0) == 0x80 { // don't split a UTF-8 sequence
+		cut--
+	}
+	return s[:cut] + ellipsis
+}

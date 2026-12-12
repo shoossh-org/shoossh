@@ -1,0 +1,121 @@
+package tray
+
+import (
+	"bytes"
+	"encoding/binary"
+	"image/png"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/shoossh-org/shoosh/internal/agent"
+)
+
+func TestDescribe(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.Local)
+	later, soon, past := now.Add(time.Hour), now.Add(45*time.Minute), now.Add(-time.Minute)
+	cases := []struct {
+		name    string
+		st      *agent.Status
+		running bool
+		kind    Kind
+		want    string // in the headline or detail
+		signIn  bool
+	}{
+		{"no agent", &agent.Status{State: agent.StateOK, CertExpires: later}, false, KindStopped, "isn't running", false},
+		{"no status yet", nil, true, KindBusy, "Starting", false},
+		{"ok", &agent.Status{State: agent.StateOK, Identity: "dc@example.com", CertExpires: later, NextAttempt: soon},
+			true, KindOK, "valid until 10:00, renews at 09:45", false},
+		{"retrying, still valid", &agent.Status{State: agent.StateRetrying, CertExpires: later, NextAttempt: now.Add(30 * time.Second)},
+			true, KindBusy, "retrying at 09:00", false},
+		{"retrying, expired", &agent.Status{State: agent.StateRetrying, NextAttempt: now.Add(time.Minute)},
+			true, KindAttention, "No certificate", false},
+		{"sign-in required", &agent.Status{State: agent.StateSignInRequired}, true, KindAttention, "Sign-in required", true},
+		{"ok but expired", &agent.Status{State: agent.StateOK, CertExpires: past}, true, KindBusy, "expired", false},
+	}
+	for _, c := range cases {
+		v := Describe(c.st, c.running, now)
+		if v.Kind != c.kind || v.SignInNeeded != c.signIn {
+			t.Errorf("%s: kind %v, sign-in %v; want %v, %v", c.name, v.Kind, v.SignInNeeded, c.kind, c.signIn)
+		}
+		if !strings.Contains(v.Headline+" "+v.Detail, c.want) {
+			t.Errorf("%s: %q / %q doesn't mention %q", c.name, v.Headline, v.Detail, c.want)
+		}
+		if !strings.HasPrefix(v.Tooltip, "shoossh: ") || len(v.Tooltip) > maxTooltip {
+			t.Errorf("%s: tooltip %q", c.name, v.Tooltip)
+		}
+	}
+}
+
+func TestTooltipFitsWindowsLimit(t *testing.T) {
+	st := &agent.Status{State: agent.StateOK, Identity: strings.Repeat("é", 100) + "@example.com",
+		CertExpires: time.Now().Add(time.Hour), NextAttempt: time.Now()}
+	v := Describe(st, true, time.Now())
+	if len(v.Tooltip) > maxTooltip || !utf8.ValidString(v.Tooltip) || !strings.HasSuffix(v.Tooltip, "…") {
+		t.Errorf("tooltip %d bytes, valid UTF-8 %v: %q", len(v.Tooltip), utf8.ValidString(v.Tooltip), v.Tooltip)
+	}
+}
+
+func TestIconsDiffer(t *testing.T) {
+	seen := map[string]Kind{}
+	for k := KindOK; k <= KindStopped; k++ {
+		img := Render(k, 32)
+		// Corners are transparent, the centre opaque, and the swoosh white.
+		if img.NRGBAAt(0, 0).A != 0 || img.NRGBAAt(16, 16).A != 255 {
+			t.Errorf("%v: corner alpha %d, centre alpha %d", k, img.NRGBAAt(0, 0).A, img.NRGBAAt(16, 16).A)
+		}
+		white := 0
+		for y := 0; y < 32; y++ {
+			for x := 0; x < 32; x++ {
+				if c := img.NRGBAAt(x, y); c.R == 255 && c.G == 255 && c.B == 255 && c.A == 255 {
+					white++
+				}
+			}
+		}
+		if white < 20 || white > 400 {
+			t.Errorf("%v: %d white pixels; the swoosh is missing or swamps the icon", k, white)
+		}
+		key := string(img.Pix)
+		if other, dup := seen[key]; dup {
+			t.Errorf("%v and %v have the same icon", k, other)
+		}
+		seen[key] = k
+	}
+}
+
+func TestPNG(t *testing.T) {
+	img, err := png.Decode(bytes.NewReader(PNG(KindOK, 64)))
+	if err != nil || img.Bounds().Dx() != 64 {
+		t.Fatalf("PNG: %v, %v", img, err)
+	}
+}
+
+// The .ico has a valid directory and well-formed DIB entries.
+func TestICO(t *testing.T) {
+	ico := ICO(KindAttention)
+	le := binary.LittleEndian
+	if le.Uint16(ico[0:]) != 0 || le.Uint16(ico[2:]) != 1 || int(le.Uint16(ico[4:])) != len(icoSizes) {
+		t.Fatalf("bad ICONDIR % x", ico[:6])
+	}
+	for i, size := range icoSizes {
+		e := ico[6+16*i:]
+		if int(e[0]) != size || int(e[1]) != size || le.Uint16(e[6:]) != 32 {
+			t.Errorf("entry %d: % x", i, e[:16])
+		}
+		n, off := int(le.Uint32(e[8:])), int(le.Uint32(e[12:]))
+		if off+n > len(ico) {
+			t.Fatalf("entry %d runs past the end", i)
+		}
+		d := ico[off : off+n]
+		maskStride := ((size + 31) / 32) * 4
+		if le.Uint32(d[0:]) != 40 || int(int32(le.Uint32(d[4:]))) != size || int(int32(le.Uint32(d[8:]))) != 2*size ||
+			n != 40+size*size*4+maskStride*size {
+			t.Errorf("entry %d: bad DIB header or size %d", i, n)
+		}
+		// Bottom-left pixel is a transparent corner: alpha 0 and mask bit set.
+		if d[40+3] != 0 || d[40+size*size*4]&0x80 == 0 {
+			t.Errorf("entry %d: corner isn't transparent", i)
+		}
+	}
+}

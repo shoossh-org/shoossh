@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"crypto"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -17,6 +19,9 @@ var ErrSignInRequired = errors.New("sign-in required")
 
 // Issued is a newly issued certificate.
 type Issued struct {
+	// Key is the key the certificate is for. If set, the agent switches to
+	// it, so a new key from signing in again takes effect without a restart.
+	Key      crypto.Signer
 	Cert     *ssh.Certificate
 	Identity string
 	Expires  time.Time
@@ -75,6 +80,23 @@ type Renewer struct {
 	status  Status
 	next    time.Time
 	backoff time.Duration
+
+	kickOnce sync.Once
+	kick     chan struct{}
+}
+
+func (r *Renewer) kickCh() chan struct{} {
+	r.kickOnce.Do(func() { r.kick = make(chan struct{}, 1) })
+	return r.kick
+}
+
+// Kick asks Run to try renewing now, such as after the user signs in again or
+// asks to renew. It doesn't wait, and is safe to call from any goroutine.
+func (r *Renewer) Kick() {
+	select {
+	case r.kickCh() <- struct{}{}:
+	default: // one is already pending
+	}
 }
 
 // Run renews until ctx is cancelled.
@@ -92,6 +114,8 @@ func (r *Renewer) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-r.kickCh():
+			r.next = time.Time{}
 		}
 	}
 }
@@ -114,7 +138,13 @@ func (r *Renewer) Step(ctx context.Context) time.Time {
 	now = r.now()
 	switch {
 	case err == nil:
-		if setErr := r.Agent.SetCertificate(issued.Cert); setErr != nil {
+		var setErr error
+		if issued.Key != nil {
+			setErr = r.Agent.SetIdentity(issued.Key, issued.Cert)
+		} else {
+			setErr = r.Agent.SetCertificate(issued.Cert)
+		}
+		if setErr != nil {
 			r.retry(now, setErr)
 			break
 		}

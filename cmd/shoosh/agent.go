@@ -22,11 +22,7 @@ import (
 func (g *globalFlags) agentStatusPath() string { return filepath.Join(g.dir, "agent-status.json") }
 
 func newAgentCmd(g *globalFlags) *cobra.Command {
-	var (
-		principals []string
-		address    string
-		margin     time.Duration
-	)
+	var opts agentOptions
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "Run the shoossh SSH agent, renewing the certificate automatically",
@@ -43,59 +39,83 @@ Point ssh at the agent:
             (or IdentityAgent \\.\pipe\shoossh-agent in ~/.ssh/config)
   Linux:    export SSH_AUTH_SOCK=<socket shown at startup>`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
 			logger := log.New(cmd.ErrOrStderr(), "shoosh agent: ", log.LstdFlags)
-
-			principals, err := defaultPrincipals(principals)
-			if err != nil {
-				return err
-			}
-			key, err := openKey(g)
-			if err != nil {
-				return fmt.Errorf("load key (run 'shoosh login' first): %w", err)
-			}
-			a, err := agent.New(key)
-			if err != nil {
-				return err
-			}
-			if address == "" {
-				address = agent.DefaultAddress(g.dir)
-			}
-			l, err := agent.Listen(address)
-			if err != nil {
-				return err
-			}
-			defer l.Close()
-			go serve(ctx, l, a, logger)
-
-			logger.Printf("listening on %s; certificates for %s", address, strings.Join(principals, ", "))
-			fmt.Fprintf(cmd.OutOrStdout(), "SSH_AUTH_SOCK=%s\n", address)
-
-			pid := os.Getpid()
-			last := agent.State("")
-			r := &agent.Renewer{
-				Issue:  issuer(g, principals),
-				Agent:  a,
-				Margin: margin,
-				OnStatus: func(s agent.Status) {
-					s.Socket, s.PID = address, pid
-					if err := agent.WriteStatus(g.agentStatusPath(), s); err != nil {
-						logger.Printf("write status: %v", err)
-					}
-					logStatus(logger, s, last)
-					last = s.State
-				},
-			}
-			r.Run(ctx)
-			logger.Printf("stopping")
-			return nil
+			return runAgent(cmd.Context(), g, opts, logger, func(address string, _ *agent.Renewer) {
+				fmt.Fprintf(cmd.OutOrStdout(), "SSH_AUTH_SOCK=%s\n", address)
+			}, nil)
 		},
 	}
-	f := cmd.Flags()
-	f.StringSliceVar(&principals, "principal", nil, "Unix account name(s) the certificate may log in as (default: the current user)")
-	f.StringVar(&address, "socket", "", `agent address: a named pipe on Windows (default \\.\pipe\shoossh-agent), a Unix socket elsewhere`)
-	f.DurationVar(&margin, "renew-before", 15*time.Minute, "how long before the certificate expires to renew it")
+	addAgentFlags(cmd, &opts)
 	return cmd
+}
+
+type agentOptions struct {
+	principals []string
+	address    string
+	margin     time.Duration
+}
+
+func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
+	f := cmd.Flags()
+	f.StringSliceVar(&o.principals, "principal", nil, "Unix account name(s) the certificate may log in as (default: the current user)")
+	f.StringVar(&o.address, "socket", "", `agent address: a named pipe on Windows (default \\.\pipe\shoossh-agent), a Unix socket elsewhere`)
+	f.DurationVar(&o.margin, "renew-before", 15*time.Minute, "how long before the certificate expires to renew it")
+}
+
+// runAgent serves the agent and renews its certificate until ctx is
+// cancelled. ready is called once it is listening; onStatus, if set, after
+// every renewal attempt.
+func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.Logger,
+	ready func(address string, r *agent.Renewer), onStatus func(agent.Status)) error {
+	principals, err := defaultPrincipals(o.principals)
+	if err != nil {
+		return err
+	}
+	key, err := openKey(g)
+	if err != nil {
+		return fmt.Errorf("load key (run 'shoosh login' first): %w", err)
+	}
+	a, err := agent.New(key)
+	if err != nil {
+		return err
+	}
+	address := o.address
+	if address == "" {
+		address = agent.DefaultAddress(g.dir)
+	}
+	l, err := agent.Listen(address)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	go serve(ctx, l, a, logger)
+
+	logger.Printf("listening on %s; certificates for %s", address, strings.Join(principals, ", "))
+
+	pid := os.Getpid()
+	last := agent.State("")
+	r := &agent.Renewer{
+		Issue:  issuer(g, principals),
+		Agent:  a,
+		Margin: o.margin,
+		OnStatus: func(s agent.Status) {
+			s.Socket, s.PID = address, pid
+			if err := agent.WriteStatus(g.agentStatusPath(), s); err != nil {
+				logger.Printf("write status: %v", err)
+			}
+			logStatus(logger, s, last)
+			last = s.State
+			if onStatus != nil {
+				onStatus(s)
+			}
+		},
+	}
+	if ready != nil {
+		ready(address, r)
+	}
+	r.Run(ctx)
+	logger.Printf("stopping")
+	return nil
 }
 
 func serve(ctx context.Context, l net.Listener, a *agent.Agent, logger *log.Logger) {
@@ -162,6 +182,6 @@ func issuer(g *globalFlags, principals []string) func(context.Context) (*agent.I
 		if err != nil {
 			return nil, err
 		}
-		return &agent.Issued{Cert: cert, Identity: certKeyID(s), Expires: tok.ExpiresAt}, nil
+		return &agent.Issued{Key: key, Cert: cert, Identity: certKeyID(s), Expires: tok.ExpiresAt}, nil
 	}
 }

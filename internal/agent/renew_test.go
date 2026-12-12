@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shoossh-org/shoosh/internal/sshcert"
+	"golang.org/x/crypto/ssh"
 )
 
 // fakeIssuer issues certificates valid for lifetime, or fails as scripted.
@@ -184,4 +185,75 @@ func TestStatusFileRoundTrip(t *testing.T) {
 	if err != nil || out.State != StateOK || !out.CertExpires.Equal(in.CertExpires) || out.PID != 42 {
 		t.Errorf("round trip = %+v, %v", out, err)
 	}
+}
+
+// Signing in again with a new key (such as moving to the TPM) takes effect at
+// the next renewal, without restarting the agent.
+func TestNewKeyAfterSignInIsPickedUp(t *testing.T) {
+	r, f, clock, statuses := setup(t, time.Hour)
+	run(r, clock, time.Minute)
+	oldKey := f.key
+
+	f.key = newKey(t)
+	newIssue := f.issue
+	r.Issue = func(ctx context.Context) (*Issued, error) {
+		iss, err := newIssue(ctx)
+		if err == nil {
+			iss.Key = f.key
+		}
+		return iss, err
+	}
+	r.next = time.Time{} // as Kick does
+	run(r, clock, 15*time.Second)
+
+	last := (*statuses)[len(*statuses)-1]
+	if last.State != StateOK {
+		t.Fatalf("state = %s (%s)", last.State, last.LastError)
+	}
+	cert := r.Agent.Certificate()
+	if cert == nil || !keyEqual(cert, &f.key.PublicKey) || keyEqual(cert, &oldKey.PublicKey) {
+		t.Fatal("the agent didn't switch to the new key's certificate")
+	}
+	c := client(t, r.Agent)
+	keys, _ := c.List()
+	if _, err := c.Sign(keys[0], []byte("login")); err != nil {
+		t.Errorf("signing with the new key: %v", err)
+	}
+}
+
+func keyEqual(cert interface{ Marshal() []byte }, pub *ecdsa.PublicKey) bool {
+	c := cert.(*ssh.Certificate)
+	want, err := ssh.NewPublicKey(pub)
+	return err == nil && string(c.Key.Marshal()) == string(want.Marshal())
+}
+
+// Kick makes Run try at once, rather than at the next scheduled attempt.
+func TestKickRenewsNow(t *testing.T) {
+	r, f, _, _ := setup(t, time.Hour, fmt.Errorf("%w: test", ErrSignInRequired))
+	r.Tick = time.Hour // only a kick can wake Run
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	called := make(chan int, 10)
+	issue := f.issue
+	r.Issue = func(ctx context.Context) (*Issued, error) {
+		iss, err := issue(ctx)
+		called <- f.calls
+		return iss, err
+	}
+	go func() { r.Run(ctx); close(done) }()
+	<-called // first attempt: sign-in required, next attempt in a minute
+	r.Kick()
+	select {
+	case n := <-called:
+		if n != 2 {
+			t.Errorf("calls = %d", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Kick didn't wake the renewer")
+	}
+	r.Kick()
+	r.Kick() // a second pending kick is dropped, not blocked on
+	cancel()
+	<-done
 }

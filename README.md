@@ -9,7 +9,7 @@ Client and server both keep stock OpenSSH. shoosh adds two components:
 - **A TPM-aware Windows SSH agent**
 - **A server-side token verifier**
 
-> **Status:** working prototype. `shoosh` signs in to Entra, gets key-bound access tokens, issues SSH certificates, runs an SSH agent that renews them, and verifies them on the host. On Windows the key is created in the TPM and the refresh token is encrypted with DPAPI. The tray app is still to come, and the Windows side hasn't yet been run on Windows.
+> **Status:** working prototype. `shoosh` signs in to Entra, gets key-bound access tokens, issues SSH certificates, runs an SSH agent that renews them, and verifies them on the host. On Windows the key is created in the TPM, the refresh token is encrypted with DPAPI, and a tray app shows the agent's state. The Windows side hasn't yet been run on Windows.
 
 ## Flow
 
@@ -167,7 +167,7 @@ A TPM key can't be written to a file, so with one `ssh-cert` refuses and you use
 shoosh agent --principal root --principal alice
 ```
 
-The agent offers the current certificate to `ssh`, and signs each login itself, so the key never leaves it and no key file is written. It gets a fresh token and certificate 15 minutes before each one expires (`--renew-before` changes that). It checks that deadline every 15 seconds, so a computer waking from sleep renews straight away. Network errors are retried with backoff, from 30 seconds up to 5 minutes. If Entra refuses the refresh token, the agent reports *sign-in required* and stops asking Entra. It picks up the next `shoosh login` within a minute, without a restart. `shoosh status` shows the agent's state, the certificate's expiry and the next renewal.
+The agent offers the current certificate to `ssh`, and signs each login itself, so the key never leaves it and no key file is written. It gets a fresh token and certificate 15 minutes before each one expires (`--renew-before` changes that). It checks that deadline every 15 seconds, so a computer waking from sleep renews straight away. Network errors are retried with backoff, from 30 seconds up to 5 minutes. If Entra refuses the refresh token, the agent reports *sign-in required* and stops asking Entra. It picks up the next `shoosh login` within a minute, without a restart. If that sign-in created a new key, such as moving to the TPM, the agent switches to it. `shoosh status` shows the agent's state, the certificate's expiry and the next renewal.
 
 Point `ssh` at the agent:
 
@@ -175,12 +175,28 @@ Point `ssh` at the agent:
   ```
   setx SSH_AUTH_SOCK \\.\pipe\shoossh-agent
   ```
-  To start the agent when you log on:
-  ```
-  schtasks /Create /SC ONLOGON /TN "shoossh agent" /TR "\"C:\Program Files\shoossh\shoosh.exe\" agent --principal root"
-  ```
-  The Windows side builds, but hasn't yet been run on Windows.
+  On Windows, run the agent through the tray app (below) rather than on its own. The Windows side builds, but hasn't yet been run on Windows.
 - **Linux and macOS:** the agent prints its socket path, `~/.config/shoosh/agent.sock` by default. `export SSH_AUTH_SOCK=` that path.
+
+**The tray app.** `shoosh tray` puts a shoossh icon in the notification area and runs the agent itself, so it's the one thing to start when you log on. It takes the same flags as `shoosh agent`. The icon shows the state at a glance:
+
+| Icon | Meaning |
+|------|---------|
+| Green swoosh | A current certificate. The menu shows who you're signed in as, when it expires and when it renews |
+| Blue swoosh | Starting, or a renewal failed while the certificate is still valid; it is retrying |
+| Orange **!** | No usable certificate: sign-in required, or renewal failing after the certificate expired |
+| Grey swoosh | No agent is running |
+
+The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. It also has **Renew now**, **Open log** (`tray.log` in the shoosh folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoosh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. You need to run `shoosh login` once before the tray can sign you in, because the tray takes the tenant and app from that sign-in.
+
+On Windows, build the tray as a GUI program so no console window opens, and start it at logon:
+
+```
+go build -ldflags -H=windowsgui -o shoosh-tray.exe ./cmd/shoosh
+schtasks /Create /SC ONLOGON /TN "shoossh" /TR "\"C:\Program Files\shoossh\shoosh-tray.exe\" --principal root"
+```
+
+A binary named `shoosh-tray` runs the tray when it's started without a command, as above. The tray also runs on Linux desktops that support StatusNotifierItem, such as KDE, and GNOME with the AppIndicator extension. It isn't built for macOS.
 
 **Step 4: install the verifier on the SSH host.** The verifier is the same binary, run by `sshd` as `shoosh verify %u %k %t`. `sshd` only runs an `AuthorizedKeysCommand` that root owns, so install it root-owned:
 
