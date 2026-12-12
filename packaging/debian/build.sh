@@ -62,6 +62,12 @@ for arch in "$@"; do
 	CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
 		-ldflags "-s -w -buildid=" -o "$root/usr/libexec/shoossh/read-identities" ./cmd/shoossh-read-identities
 	chmod 755 "$root/usr/bin/shoossh" "$root/usr/libexec/shoossh/read-identities"
+	# Starts the tray when someone logs in to a Linux desktop. TryExec skips
+	# it once the program is removed, as the conffile itself stays.
+	install -d -m 755 "$root/etc/xdg/autostart"
+	install -m 644 "$here/shoossh-tray.desktop" "$root/etc/xdg/autostart/shoossh-tray.desktop"
+	echo /etc/xdg/autostart/shoossh-tray.desktop > "$root/DEBIAN/conffiles"
+	chmod 644 "$root/DEBIAN/conffiles"
 	docs shoossh "$root"
 	size=$(du -sk --exclude=DEBIAN "$root" | cut -f1)
 	cat > "$root/DEBIAN/control" <<EOF

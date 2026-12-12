@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=shoossh
+Comment=Signs you in to SSH servers with Microsoft Entra ID
+TryExec=/usr/bin/shoossh
+Exec=/usr/bin/shoossh tray
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

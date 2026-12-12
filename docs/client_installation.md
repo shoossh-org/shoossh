@@ -77,22 +77,28 @@ sudo install -m 755 shoossh /usr/local/bin/shoossh
 
 ### On a desktop: the tray app
 
-Start it with:
+The `shoossh` package starts the tray app every time someone logs in to a desktop session on the computer, through `/etc/xdg/autostart/shoossh-tray.desktop`. Log out and back in after installing, or start it now with:
 
 ```
 shoossh tray
 ```
 
-It works on desktops that support tray icons through StatusNotifierItem: KDE, and GNOME with the AppIndicator extension. The first time it runs, it opens its **Settings** page in your browser, as on Windows: enter the three values, then **Save and sign in**.
+It works on desktops that support tray icons through StatusNotifierItem: KDE, and GNOME with the AppIndicator extension. Elsewhere the agent still runs, but there's no icon to click. The first time it runs, it opens its **Settings** page in your browser, as on Windows: enter the three values, then **Save and sign in**.
 
-To start it every time you log in, create `~/.config/autostart/shoossh.desktop`:
+To stop it starting for you, turn it off in your desktop's startup or autostart settings. That writes a copy in `~/.config/autostart` that hides the system-wide entry for you only. To turn it off yourself, create `~/.config/autostart/shoossh-tray.desktop` containing:
+
+```
+[Desktop Entry]
+Hidden=true
+```
+
+If you built shoossh yourself instead of installing the package, create that file with this content instead, so it starts the tray:
 
 ```
 [Desktop Entry]
 Type=Application
 Name=shoossh
 Exec=shoossh tray
-X-GNOME-Autostart-enabled=true
 ```
 
 ### Without a desktop
