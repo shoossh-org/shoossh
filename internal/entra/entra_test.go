@@ -1,0 +1,185 @@
+package entra
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"testing"
+	"time"
+
+	"github.com/shoossh-org/shoosh/internal/dpop"
+)
+
+const apiScope = "api://shoosh-ssh/ssh.login"
+
+func newProver(t *testing.T) *dpop.Prover {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := dpop.NewProver(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+var nextPort = 38300
+
+// testConfig returns a Config whose OpenURL plays the browser: it follows the
+// redirects from /login through the fake authorize endpoint to the callback.
+func testConfig(t *testing.T, f *fakeEntra, scheme Scheme) Config {
+	t.Helper()
+	nextPort += 3
+	var uris []string
+	for i := 0; i < 3; i++ {
+		uris = append(uris, fmt.Sprintf("http://127.0.0.1:%d/login-callback", nextPort+i))
+	}
+	return Config{
+		TenantID:     f.tenant,
+		ClientID:     f.clientID,
+		Scheme:       scheme,
+		Issuer:       f.issuer(),
+		RedirectURIs: uris,
+		OpenURL: func(loginURL string) error {
+			jar, _ := cookiejar.New(nil)
+			browser := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+			resp, err := browser.Get(loginURL)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("browser ended on HTTP %d: %s", resp.StatusCode, body)
+			}
+			return nil
+		},
+	}
+}
+
+func login(t *testing.T, f *fakeEntra, cfg Config, p *dpop.Prover) *LoginResult {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	res, err := Login(ctx, cfg, p)
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	return res
+}
+
+func TestDPoPLoginThenAPIToken(t *testing.T) {
+	f := newFakeEntra(t, SchemeDPoP)
+	f.requireNonce = true
+	p := newProver(t)
+	cfg := testConfig(t, f, SchemeDPoP)
+
+	res := login(t, f, cfg, p)
+	if res.Claims.PreferredUsername != "test@example.com" || res.Claims.Subject != "user-sub" {
+		t.Errorf("unexpected ID token claims: %+v", res.Claims)
+	}
+	if !res.RefreshTokenBound || res.LoginTokenType != "DPoP" {
+		t.Errorf("login token_type = %q, bound = %v; want DPoP-bound", res.LoginTokenType, res.RefreshTokenBound)
+	}
+	if res.TokenEndpoint != f.tokenEndpoint() {
+		t.Errorf("token endpoint = %q", res.TokenEndpoint)
+	}
+	if f.authorizeDPoPJKT != p.Thumbprint() {
+		t.Errorf("authorize dpop_jkt = %q, want key thumbprint", f.authorizeDPoPJKT)
+	}
+	if f.nonceRetries != 1 {
+		t.Errorf("nonce challenges = %d, want 1 (later requests reuse the nonce)", f.nonceRetries)
+	}
+
+	tok, err := RequestAPIToken(context.Background(), cfg, p, res.TokenEndpoint, res.RefreshToken, []string{apiScope})
+	if err != nil {
+		t.Fatalf("RequestAPIToken: %v", err)
+	}
+	if tok.TokenType != "DPoP" || tok.Binding.CnfJKT != p.Thumbprint() {
+		t.Errorf("token type %q, cnf.jkt %q; want DPoP bound to %q", tok.TokenType, tok.Binding.CnfJKT, p.Thumbprint())
+	}
+	if tok.RefreshToken == "" || tok.RefreshToken == res.RefreshToken {
+		t.Errorf("expected a rotated refresh token")
+	}
+	if time.Until(tok.ExpiresAt) < 50*time.Minute {
+		t.Errorf("expiry %v", tok.ExpiresAt)
+	}
+
+	// The rotated refresh token works for the next renewal.
+	if _, err := RequestAPIToken(context.Background(), cfg, p, res.TokenEndpoint, tok.RefreshToken, []string{apiScope}); err != nil {
+		t.Fatalf("second refresh: %v", err)
+	}
+}
+
+func TestRefreshTokenUselessWithAnotherKey(t *testing.T) {
+	f := newFakeEntra(t, SchemeDPoP)
+	p := newProver(t)
+	cfg := testConfig(t, f, SchemeDPoP)
+	res := login(t, f, cfg, p)
+
+	thief := newProver(t)
+	_, err := RequestAPIToken(context.Background(), cfg, thief, res.TokenEndpoint, res.RefreshToken, []string{apiScope})
+	var te *TokenError
+	if !errors.As(err, &te) || te.Code != "invalid_grant" {
+		t.Fatalf("refresh with another key: err = %v, want invalid_grant", err)
+	}
+}
+
+func TestSHRLoginThenAPIToken(t *testing.T) {
+	f := newFakeEntra(t, SchemeSHR)
+	p := newProver(t)
+	cfg := testConfig(t, f, SchemeSHR)
+	res := login(t, f, cfg, p)
+	if res.LoginTokenType != "pop" {
+		t.Errorf("login token_type = %q", res.LoginTokenType)
+	}
+	tok, err := RequestAPIToken(context.Background(), cfg, p, res.TokenEndpoint, res.RefreshToken, []string{apiScope})
+	if err != nil {
+		t.Fatalf("RequestAPIToken: %v", err)
+	}
+	if tok.TokenType != "pop" || tok.Binding.CnfKID != p.Thumbprint() {
+		t.Errorf("token type %q, cnf.kid %q", tok.TokenType, tok.Binding.CnfKID)
+	}
+}
+
+// Entra may ignore the PoP request and issue bearer tokens. shoosh must say so
+// rather than pass off a bearer token as bound.
+func TestBearerDowngradeIsReported(t *testing.T) {
+	f := newFakeEntra(t, "") // server ignores DPoP
+	p := newProver(t)
+	cfg := testConfig(t, f, SchemeDPoP)
+	res := login(t, f, cfg, p)
+	if res.RefreshTokenBound {
+		t.Error("login reported a bound refresh token from a Bearer response")
+	}
+	tok, err := RequestAPIToken(context.Background(), cfg, p, res.TokenEndpoint, res.RefreshToken, []string{apiScope})
+	var nb *ErrNotBound
+	if !errors.As(err, &nb) {
+		t.Fatalf("err = %v, want ErrNotBound", err)
+	}
+	if tok == nil || tok.RefreshToken == "" {
+		t.Error("the unbound token and rotated refresh token should still be returned")
+	}
+}
+
+func TestLoginErrorFromProvider(t *testing.T) {
+	f := newFakeEntra(t, SchemeDPoP)
+	p := newProver(t)
+	cfg := testConfig(t, f, SchemeDPoP)
+	cfg.ClientID = "wrong-client" // the fake rejects the authorize request
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	open := cfg.OpenURL
+	cfg.OpenURL = func(u string) error { _ = open(u); cancel(); return nil }
+	if _, err := Login(ctx, cfg, p); err == nil {
+		t.Fatal("expected an error")
+	}
+}

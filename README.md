@@ -102,6 +102,35 @@ The agent gives the SSH client a certificate that contains the current PoP acces
 OpenSSH then checks the normal login signature, which proves possession of that same key for this specific connection.
 ([opkssh](https://github.com/openpubkey/opkssh) is prior art for this approach.)
 
+## Trying it: the `shoosh` sign-in tool
+
+The first piece is a command-line tool that runs steps 2 and 3 against Microsoft Entra ID. It uses a software key for now. The key is used only through Go's `crypto.Signer` interface, so a TPM-backed signer can replace it without changing anything else.
+
+```
+go build ./cmd/shoosh
+```
+
+**Entra app registrations.** You need two:
+
+1. **The API.** In its *Expose an API* page, set an Application ID URI (for example `api://shoosh-ssh`) and add a scope named `ssh.login`.
+2. **The client.** Add a *Mobile and desktop applications* platform with the redirect URI `http://localhost/login-callback`. Entra ignores the port of a `localhost` redirect URI, so this covers every port shoosh tries. Set *Allow public client flows* to **Yes**. Under *API permissions*, add the API's `ssh.login` scope.
+
+**Step 1: sign in.** This opens the browser, then saves the refresh token and the key under your user config directory:
+
+```
+shoosh login --tenant <directory-tenant-id> --client-id <client-app-id>
+```
+
+**Step 2: get a PoP access token for the API.** The token is printed on stdout:
+
+```
+shoosh token --api-scope api://shoosh-ssh/ssh.login
+```
+
+You can do both in one go with `shoosh login ... --api-scope api://shoosh-ssh/ssh.login`. `shoosh status` shows who is signed in and the key's thumbprint.
+
+**Proof-of-possession schemes.** `--scheme dpop` (the default) uses standard DPoP (RFC 9449). `--scheme shr` uses Entra's older signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. shoosh checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, shoosh refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
+
 ## Token roles
 
 | Token         | Bound to TPM key | Goes to        | Purpose                                         |

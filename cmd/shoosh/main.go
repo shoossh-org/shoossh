@@ -1,0 +1,310 @@
+// Command shoosh signs in to Microsoft Entra ID and gets proof-of-possession
+// access tokens for an API, bound to a key held by the agent.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/openpubkey/openpubkey/util"
+	"github.com/shoossh-org/shoosh/internal/dpop"
+	"github.com/shoossh-org/shoosh/internal/entra"
+	"github.com/shoossh-org/shoosh/internal/keystore"
+	"github.com/shoossh-org/shoosh/internal/session"
+	"github.com/spf13/cobra"
+)
+
+type globalFlags struct {
+	dir string
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := newRootCmd().ExecuteContext(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "shoosh:", err)
+		os.Exit(1)
+	}
+}
+
+func newRootCmd() *cobra.Command {
+	g := &globalFlags{}
+	root := &cobra.Command{
+		Use:           "shoosh",
+		Short:         "Sign in to Microsoft Entra ID and get proof-of-possession tokens for an API",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.PersistentFlags().StringVar(&g.dir, "dir", defaultDir(), "directory for the key and session files")
+	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newStatusCmd(g))
+	return root
+}
+
+func defaultDir() string {
+	if d := os.Getenv("SHOOSH_DIR"); d != "" {
+		return d
+	}
+	if d, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(d, "shoosh")
+	}
+	return ".shoosh"
+}
+
+func (g *globalFlags) keyPath() string     { return filepath.Join(g.dir, "pop-key.pem") }
+func (g *globalFlags) sessionPath() string { return filepath.Join(g.dir, "session.json") }
+
+func loadProver(g *globalFlags) (*dpop.Prover, bool, error) {
+	key, created, err := keystore.LoadOrCreate(g.keyPath())
+	if err != nil {
+		return nil, false, err
+	}
+	p, err := dpop.NewProver(key)
+	return p, created, err
+}
+
+func newLoginCmd(g *globalFlags) *cobra.Command {
+	var (
+		tenant, clientID, schemeName, prompt string
+		apiScopes                            []string
+		noBrowser, jsonOut, allowUnbound     bool
+	)
+	cmd := &cobra.Command{
+		Use:   "login",
+		Short: "Sign in through the browser (step 1), optionally getting an API token too",
+		Long: `Sign in to Entra ID as a public client: authorization code flow with PKCE and
+a loopback redirect, with every token request proving possession of the
+shoosh key. Saves the refresh token for 'shoosh token'.
+
+With --api-scope, also runs step 2 and prints the API access token.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if tenant == "" || clientID == "" {
+				return errors.New("--tenant and --client-id are required (or set SHOOSH_TENANT and SHOOSH_CLIENT_ID)")
+			}
+			scheme, err := entra.ParseScheme(schemeName)
+			if err != nil {
+				return err
+			}
+			prover, created, err := loadProver(g)
+			if err != nil {
+				return err
+			}
+			stderr := cmd.ErrOrStderr()
+			if created {
+				fmt.Fprintf(stderr, "Created a new key at %s\n", g.keyPath())
+			}
+			fmt.Fprintf(stderr, "Key thumbprint: %s\n", prover.Thumbprint())
+
+			cfg := entra.Config{
+				TenantID: tenant,
+				ClientID: clientID,
+				Scheme:   scheme,
+				Prompt:   prompt,
+				Out:      stderr,
+			}
+			if !noBrowser {
+				cfg.OpenURL = util.OpenUrl
+			}
+			res, err := entra.Login(cmd.Context(), cfg, prover)
+			if err != nil {
+				return err
+			}
+
+			s := &session.Session{
+				TenantID:      tenant,
+				ClientID:      clientID,
+				Issuer:        cfg.IssuerURL(),
+				Scheme:        string(scheme),
+				TokenEndpoint: res.TokenEndpoint,
+				KeyThumbprint: prover.Thumbprint(),
+				RefreshToken:  res.RefreshToken,
+				IDToken:       res.IDToken,
+				SignedInAt:    time.Now().UTC(),
+			}
+			if c := res.Claims; c != nil {
+				s.Subject = c.Subject
+				s.Name = c.Name
+				s.Username = c.PreferredUsername
+			}
+			if err := s.Save(g.sessionPath()); err != nil {
+				return fmt.Errorf("save session: %w", err)
+			}
+			fmt.Fprintf(stderr, "Signed in as %s\n", displayName(s))
+			if !res.RefreshTokenBound {
+				fmt.Fprintf(stderr, "Warning: Entra answered the sign-in with token_type %q, not %q-bound tokens; the refresh token may not be bound to the key.\n",
+					res.LoginTokenType, scheme)
+			}
+
+			if len(apiScopes) == 0 {
+				return nil
+			}
+			return requestAndPrint(cmd, g, s, prover, apiScopes, jsonOut, allowUnbound)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&tenant, "tenant", os.Getenv("SHOOSH_TENANT"), "Entra directory (tenant) ID, a GUID")
+	f.StringVar(&clientID, "client-id", os.Getenv("SHOOSH_CLIENT_ID"), "application (client) ID of the public client app registration")
+	f.StringVar(&schemeName, "scheme", envOr("SHOOSH_SCHEME", "dpop"), "proof-of-possession scheme: dpop (RFC 9449) or shr (Entra signed HTTP request)")
+	f.StringVar(&prompt, "prompt", "select_account", "OIDC prompt parameter")
+	f.BoolVar(&noBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
+	addTokenFlags(f, &apiScopes, &jsonOut, &allowUnbound)
+	return cmd
+}
+
+func newTokenCmd(g *globalFlags) *cobra.Command {
+	var (
+		apiScopes             []string
+		jsonOut, allowUnbound bool
+	)
+	cmd := &cobra.Command{
+		Use:   "token",
+		Short: "Get a proof-of-possession access token for an API (step 2)",
+		Long: `Use the saved refresh token to get an access token for an API that the app
+registration has permission to call, bound to the shoosh key. Prints the
+access token on stdout.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if len(apiScopes) == 0 {
+				return errors.New("--api-scope is required, for example api://<api-app-id>/ssh.login")
+			}
+			s, err := session.Load(g.sessionPath())
+			if errors.Is(err, fs.ErrNotExist) {
+				return errors.New("not signed in; run 'shoosh login' first")
+			} else if err != nil {
+				return err
+			}
+			key, err := keystore.Load(g.keyPath())
+			if err != nil {
+				return fmt.Errorf("load key: %w", err)
+			}
+			prover, err := dpop.NewProver(key)
+			if err != nil {
+				return err
+			}
+			if prover.Thumbprint() != s.KeyThumbprint {
+				return errors.New("the key has changed since sign-in; run 'shoosh login' again")
+			}
+			return requestAndPrint(cmd, g, s, prover, apiScopes, jsonOut, allowUnbound)
+		},
+	}
+	addTokenFlags(cmd.Flags(), &apiScopes, &jsonOut, &allowUnbound)
+	return cmd
+}
+
+type flagSet interface {
+	StringSliceVar(p *[]string, name string, value []string, usage string)
+	BoolVar(p *bool, name string, value bool, usage string)
+}
+
+func addTokenFlags(f flagSet, apiScopes *[]string, jsonOut, allowUnbound *bool) {
+	f.StringSliceVar(apiScopes, "api-scope", splitEnv("SHOOSH_API_SCOPE"), "API scope to request, e.g. api://<api-app-id>/ssh.login (repeatable)")
+	f.BoolVar(jsonOut, "json", false, "print the token response as JSON")
+	f.BoolVar(allowUnbound, "allow-unbound", false, "print the token even if Entra didn't bind it to the key (for diagnosing app setup)")
+}
+
+func requestAndPrint(cmd *cobra.Command, g *globalFlags, s *session.Session, prover *dpop.Prover, scopes []string, jsonOut, allowUnbound bool) error {
+	scheme, err := entra.ParseScheme(s.Scheme)
+	if err != nil {
+		return err
+	}
+	cfg := entra.Config{TenantID: s.TenantID, ClientID: s.ClientID, Scheme: scheme, Issuer: s.Issuer}
+	tok, err := entra.RequestAPIToken(cmd.Context(), cfg, prover, s.TokenEndpoint, s.RefreshToken, scopes)
+
+	var notBound *entra.ErrNotBound
+	if tok != nil && tok.RefreshToken != "" {
+		// Keep the rotated refresh token even if the access token is rejected below.
+		s.RefreshToken = tok.RefreshToken
+		if saveErr := s.Save(g.sessionPath()); saveErr != nil {
+			return fmt.Errorf("save rotated refresh token: %w", saveErr)
+		}
+	}
+	switch {
+	case errors.As(err, &notBound):
+		if !allowUnbound {
+			return fmt.Errorf("%w\nCheck that the tenant supports %s for this app, or try --scheme %s. Use --allow-unbound to see the token anyway", err, scheme, otherScheme(scheme))
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %v\n", err)
+	case err != nil:
+		return err
+	}
+
+	out := cmd.OutOrStdout()
+	if jsonOut {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(tok)
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "Got a %s access token for %s, expires %s\n",
+		tok.TokenType, strings.Join(scopes, " "), tok.ExpiresAt.Local().Format(time.RFC1123))
+	_, err = fmt.Fprintln(out, tok.AccessToken)
+	return err
+}
+
+func newStatusCmd(g *globalFlags) *cobra.Command {
+	return &cobra.Command{
+		Use:   "status",
+		Short: "Show who is signed in and which key tokens are bound to",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			out := cmd.OutOrStdout()
+			s, err := session.Load(g.sessionPath())
+			if errors.Is(err, fs.ErrNotExist) {
+				fmt.Fprintln(out, "Not signed in.")
+				return nil
+			} else if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "Signed in as:   %s\n", displayName(s))
+			fmt.Fprintf(out, "Tenant:         %s\n", s.TenantID)
+			fmt.Fprintf(out, "Client ID:      %s\n", s.ClientID)
+			fmt.Fprintf(out, "PoP scheme:     %s\n", s.Scheme)
+			fmt.Fprintf(out, "Key thumbprint: %s\n", s.KeyThumbprint)
+			fmt.Fprintf(out, "Signed in at:   %s\n", s.SignedInAt.Local().Format(time.RFC1123))
+			if key, err := keystore.Load(g.keyPath()); err != nil {
+				fmt.Fprintf(out, "Key:            unavailable (%v)\n", err)
+			} else if p, err := dpop.NewProver(key); err == nil && p.Thumbprint() != s.KeyThumbprint {
+				fmt.Fprintln(out, "Key:            changed since sign-in; run 'shoosh login' again")
+			}
+			return nil
+		},
+	}
+}
+
+func displayName(s *session.Session) string {
+	switch {
+	case s.Name != "" && s.Username != "":
+		return fmt.Sprintf("%s <%s>", s.Name, s.Username)
+	case s.Username != "":
+		return s.Username
+	case s.Name != "":
+		return s.Name
+	}
+	return s.Subject
+}
+
+func otherScheme(s entra.Scheme) entra.Scheme {
+	if s == entra.SchemeDPoP {
+		return entra.SchemeSHR
+	}
+	return entra.SchemeDPoP
+}
+
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func splitEnv(name string) []string {
+	v := os.Getenv(name)
+	if v == "" {
+		return nil
+	}
+	return strings.Fields(strings.ReplaceAll(v, ",", " "))
+}
