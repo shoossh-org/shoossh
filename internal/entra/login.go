@@ -6,19 +6,21 @@ package entra
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/openpubkey/openpubkey/providers"
 	"github.com/shoossh-org/shoosh/internal/dpop"
 	"github.com/zitadel/oidc/v3/pkg/client/rp"
-	httphelper "github.com/zitadel/oidc/v3/pkg/http"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"golang.org/x/oauth2"
 )
@@ -63,7 +65,11 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 		httpClient = &http.Client{Transport: cfg.baseTransport()}
 	}
 
-	cookieHandler, err := newCookieHandler()
+	// The sign-in's state, nonce and PKCE verifier stay in this process. The
+	// zitadel handlers keep them in browser cookies instead, but browsers
+	// share localhost cookies across every port, so another local app's
+	// "state" or "pkce" cookie can reach the callback and break sign-in.
+	state, err := randomString()
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +77,7 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 	if err != nil {
 		return nil, err
 	}
+	verifier := oauth2.GenerateVerifier()
 
 	chTokens := make(chan *oidc.Tokens[*oidc.IDTokenClaims], 1)
 	chErr := make(chan error, 1)
@@ -84,8 +91,6 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 	relyingParty, err := rp.NewRelyingPartyOIDC(ctx,
 		cfg.IssuerURL(), cfg.ClientID, "", redirectURI.String(), LoginScopes,
 		rp.WithHTTPClient(httpClient),
-		rp.WithCookieHandler(cookieHandler),
-		rp.WithPKCE(cookieHandler),
 		// Public client: send client_id in the body, never a secret.
 		rp.WithAuthStyle(oauth2.AuthStyleInParams),
 		rp.WithSigningAlgsFromDiscovery(),
@@ -93,14 +98,6 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 			rp.WithIssuedAtOffset(time.Minute),
 			rp.WithNonce(func(context.Context) string { return nonce }),
 		),
-		rp.WithErrorHandler(func(w http.ResponseWriter, r *http.Request, errorType, errorDesc, state string) {
-			http.Error(w, errorType+": "+errorDesc, http.StatusInternalServerError)
-			sendErr(fmt.Errorf("sign-in failed: %s: %s", errorType, errorDesc))
-		}),
-		rp.WithUnauthorizedHandler(func(w http.ResponseWriter, r *http.Request, desc, state string) {
-			http.Error(w, desc, http.StatusUnauthorized)
-			sendErr(fmt.Errorf("sign-in failed: %s", desc))
-		}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("OIDC discovery for %s: %w", cfg.IssuerURL(), err)
@@ -110,37 +107,66 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 		return nil, err
 	}
 
-	authParams := []rp.URLParamOpt{
-		rp.WithURLParam("nonce", nonce),
-		rp.WithPromptURLParam(promptOrDefault(cfg.Prompt)),
+	authOpts := []rp.AuthURLOpt{
+		rp.WithCodeChallenge(oauth2.S256ChallengeFromVerifier(verifier)),
+		rp.AuthURLOpt(rp.WithURLParam("nonce", nonce)),
+		rp.WithPrompt(promptOrDefault(cfg.Prompt)),
 	}
-	var exchangeParams []rp.URLParamOpt
+	exchangeOpts := []rp.CodeExchangeOpt{rp.WithCodeVerifier(verifier)}
 	switch scheme {
 	case SchemeDPoP:
 		// Bind the authorization code to the key (RFC 9449, section 10).
-		authParams = append(authParams, rp.WithURLParam("dpop_jkt", prover.Thumbprint()))
+		authOpts = append(authOpts, rp.AuthURLOpt(rp.WithURLParam("dpop_jkt", prover.Thumbprint())))
 	case SchemeSHR:
-		exchangeParams = shrParams(prover.Thumbprint())
+		for _, p := range shrParams(prover.Thumbprint()) {
+			exchangeOpts = append(exchangeOpts, rp.CodeExchangeOpt(p))
+		}
 	}
+	authURL := rp.AuthURL(state, relyingParty, authOpts...)
 
 	callbackHTML := cfg.CallbackHTML
 	if callbackHTML == "" {
 		callbackHTML = defaultCallbackHTML
 	}
+	var exchanged sync.Mutex // one code exchange per sign-in
+	done := false
 	mux := http.NewServeMux()
-	mux.Handle("/login", rp.AuthURLHandler(func() string {
-		s, _ := randomString()
-		return s
-	}, relyingParty, authParams...))
-	mux.Handle(redirectURI.Path, rp.CodeExchangeHandler(
-		func(w http.ResponseWriter, r *http.Request, tokens *oidc.Tokens[*oidc.IDTokenClaims], state string, _ rp.RelyingParty) {
-			select {
-			case chTokens <- tokens:
-			default:
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = io.WriteString(w, callbackHTML)
-		}, relyingParty, exchangeParams...))
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, authURL, http.StatusFound)
+	})
+	mux.HandleFunc(redirectURI.Path, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		// A request without our state didn't come from this sign-in: reject
+		// it, and keep waiting for the real callback.
+		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
+			http.Error(w, "This sign-in link has expired or belongs to another sign-in. Start again from shoosh.", http.StatusBadRequest)
+			return
+		}
+		exchanged.Lock()
+		defer exchanged.Unlock()
+		if done {
+			http.Error(w, "This sign-in has already completed.", http.StatusConflict)
+			return
+		}
+		done = true
+		if e := q.Get("error"); e != "" {
+			http.Error(w, "Sign-in failed: "+e, http.StatusBadRequest)
+			sendErr(fmt.Errorf("sign-in failed: %s: %s", e, firstLine(q.Get("error_description"))))
+			return
+		}
+		tokens, err := rp.CodeExchange[*oidc.IDTokenClaims](r.Context(), q.Get("code"), relyingParty, exchangeOpts...)
+		if err != nil {
+			http.Error(w, "Sign-in failed. See shoosh for details.", http.StatusBadGateway)
+			sendErr(fmt.Errorf("sign-in failed: code exchange: %w", err))
+			return
+		}
+		select {
+		case chTokens <- tokens:
+		default:
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, callbackHTML)
+	})
 
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -201,17 +227,13 @@ func promptOrDefault(p string) string {
 	return p
 }
 
-func newCookieHandler() (*httphelper.CookieHandler, error) {
-	hashKey := make([]byte, 64)
-	blockKey := make([]byte, 32)
-	if _, err := rand.Read(hashKey); err != nil {
-		return nil, err
+// firstLine trims the trace and correlation IDs Entra appends to
+// error_description on new lines.
+func firstLine(s string) string {
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		return s[:i]
 	}
-	if _, err := rand.Read(blockKey); err != nil {
-		return nil, err
-	}
-	// The callback is plain http on loopback, so the cookies can't be Secure.
-	return httphelper.NewCookieHandler(hashKey, blockKey, httphelper.WithUnsecure()), nil
+	return s
 }
 
 func randomString() (string, error) {

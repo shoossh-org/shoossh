@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"testing"
 	"time"
 
@@ -182,4 +183,34 @@ func TestLoginErrorFromProvider(t *testing.T) {
 	if _, err := Login(ctx, cfg, p); err == nil {
 		t.Fatal("expected an error")
 	}
+}
+
+// Browsers send every localhost cookie to every port, so another local app's
+// "state" or "pkce" cookie reaches the callback. Sign-in must not depend on them.
+func TestLoginIgnoresOtherLocalhostCookies(t *testing.T) {
+	f := newFakeEntra(t, SchemeDPoP)
+	p := newProver(t)
+	cfg := testConfig(t, f, SchemeDPoP)
+	cfg.OpenURL = func(loginURL string) error {
+		jar, _ := cookiejar.New(nil)
+		u, _ := url.Parse(loginURL)
+		// Stale cookies from some other app, with a more specific path so the
+		// browser sends them first.
+		jar.SetCookies(&url.URL{Scheme: "http", Host: u.Host, Path: "/login-callback"}, []*http.Cookie{
+			{Name: "state", Value: "stale-from-another-app", Path: "/login-callback"},
+			{Name: "pkce", Value: "stale-from-another-app", Path: "/login-callback"},
+		})
+		browser := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+		resp, err := browser.Get(loginURL)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(resp.Body)
+			return fmt.Errorf("browser ended on HTTP %d: %s", resp.StatusCode, body)
+		}
+		return nil
+	}
+	login(t, f, cfg, p)
 }
