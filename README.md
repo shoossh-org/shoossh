@@ -13,7 +13,55 @@ Client and server both keep stock OpenSSH. shoosh adds two components:
 
 ## Flow
 
-![Sequence diagram: initial sign-in, background renewal, and each new SSH connection between the Windows SSH agent, Windows CNG and TPM, identity provider, OpenSSH client, and SSH host and token verifier](mermaid-diagram.png)
+```mermaid
+sequenceDiagram
+    participant A as Windows SSH agent
+    participant T as Windows CNG and TPM
+    participant I as Identity provider
+    participant C as OpenSSH client
+    participant H as SSH host and token verifier
+
+    rect rgb(232, 240, 252)
+        Note over A,I: Initial sign-in
+        A->>T: Create a non-exportable signing key
+        T-->>A: Public key and key handle
+        A->>I: Open browser for user sign-in
+        I-->>A: Return authorization code via browser redirect
+        A->>T: Sign DPoP proof with TPM key
+        T-->>A: DPoP signature
+        A->>I: Exchange authorization code with DPoP proof
+        I-->>A: ID token and key-bound access and refresh tokens
+        Note over A: Use ID token for sign-in details and keep refresh token locally
+    end
+
+    rect rgb(236, 246, 238)
+        Note over A,I: Background renewal before expiry
+        A->>T: Sign fresh DPoP proof with the same key
+        T-->>A: DPoP signature
+        A->>I: Send refresh token and signed proof
+        I-->>A: New PoP access token and replacement refresh token if rotated
+        A->>A: Update SSH certificate with the new access token
+    end
+
+    rect rgb(250, 241, 230)
+        Note over C,H: Each new SSH connection
+        C<<->>H: Exchange keys and establish SSH session ID
+        C->>A: List available SSH identities
+        A-->>C: SSH certificate containing current PoP access token
+        opt Public-key probe
+            C->>H: Offer the certificate
+            H-->>C: PK_OK if the certificate is acceptable
+        end
+        C->>A: Request signature over session ID and login request
+        A->>T: Sign with the same TPM key
+        T-->>A: SSH signature
+        A-->>C: SSH signature
+        C->>H: Send certificate and signed login request
+        H->>H: Check token audience, expiry, SSH scope, and account policy
+        H->>H: Match token thumbprint to certificate key and verify SSH signature
+        H-->>C: Accept or reject login
+    end
+```
 
 ## How it works
 
