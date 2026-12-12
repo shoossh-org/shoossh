@@ -59,6 +59,7 @@ type agentOptions struct {
 	margin  time.Duration
 	pageant bool
 	window  bool
+	confirm string // --confirm: all, forwarded or none
 }
 
 func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
@@ -67,6 +68,7 @@ func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
 	f.DurationVar(&o.margin, "renew-before", 15*time.Minute, "how long before the certificate expires to renew it")
 	f.BoolVar(&o.pageant, "pageant", true, "on Windows, also answer PuTTY and other Pageant clients on Pageant's named pipe, unless a real Pageant is running")
 	f.BoolVar(&o.window, "pageant-window", false, "on Windows, also answer Pageant's older window interface, which any program on the desktop could pose as")
+	f.StringVar(&o.confirm, "confirm", "", "ask with a pop-up before signing: all logins, forwarded ones, or none; the stricter of this and the settings applies")
 }
 
 // runAgent serves the agent and renews its certificate until ctx is
@@ -85,6 +87,11 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	if err := secret.HardenProcess(); err != nil {
 		logger.Printf("couldn't protect the agent's memory from other processes: %v", err)
 	}
+	floor, err := agent.ParseConfirmMode(o.confirm)
+	if err != nil {
+		return err
+	}
+	keepConfirmMode(ctx, g, a, floor, logger) // before listening
 	holder := &tokenHolder{g: g}
 	holder.serveExtensions(ctx, a)
 	priv := &privilege{}
@@ -171,7 +178,9 @@ func serve(ctx context.Context, l net.Listener, a *agent.Agent, logger *log.Logg
 		}
 		go func() {
 			defer conn.Close()
-			if err := sshagent.ServeAgent(a, conn); err != nil && !errors.Is(err, io.EOF) {
+			// Each connection gets its own view of the agent, which
+			// remembers what its client said about forwarding.
+			if err := sshagent.ServeAgent(a.Conn(), conn); err != nil && !errors.Is(err, io.EOF) {
 				logger.Printf("client: %v", err)
 			}
 		}()

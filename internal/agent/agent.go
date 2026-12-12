@@ -30,6 +30,11 @@ type Agent struct {
 	signer     ssh.Signer
 	cert       *ssh.Certificate
 	extensions map[string]ExtensionFunc
+	// confirmMode and ask: see SetConfirm. askMu keeps to one question at
+	// a time.
+	confirmMode ConfirmMode
+	ask         ConfirmFunc
+	askMu       sync.Mutex
 }
 
 // ExtensionFunc answers an agent protocol extension request. Its reply is

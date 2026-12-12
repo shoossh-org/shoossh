@@ -10,8 +10,8 @@ import (
 
 // PolicyKey is where Group Policy or Intune sets locked values, under
 // HKEY_LOCAL_MACHINE; InstallKey is where the installer writes defaults,
-// under HKEY_CURRENT_USER. Values: TenantId, ClientId and ApiScope, as
-// strings.
+// under HKEY_CURRENT_USER. Values: TenantId, ClientId, ApiScope and
+// ConfirmLogins (all, forwarded or none), as strings.
 const (
 	PolicyKey  = `SOFTWARE\Policies\shoossh`
 	InstallKey = `SOFTWARE\shoossh`
@@ -38,5 +38,7 @@ func readKey(root registry.Key, path string) (Settings, error) {
 		Tenant:   get("TenantId"),
 		ClientID: get("ClientId"),
 		APIScope: get("ApiScope"),
+
+		ConfirmLogins: get("ConfirmLogins"),
 	}, nil
 }

@@ -28,6 +28,9 @@ type Settings struct {
 	Tenant   string `json:"tenant_id,omitempty"`
 	ClientID string `json:"client_id,omitempty"`
 	APIScope string `json:"api_scope,omitempty"`
+	// ConfirmLogins is which SSH logins the agent asks about with a pop-up
+	// before signing: all, forwarded or none.
+	ConfirmLogins string `json:"confirm_logins,omitempty"`
 }
 
 // Source says where a value came from.
@@ -46,6 +49,11 @@ const (
 	Tenant   = "tenant"
 	ClientID = "client_id"
 	APIScope = "api_scope"
+	// ConfirmLogins is the field's name, and its values.
+	ConfirmLogins    = "confirm_logins"
+	ConfirmAll       = "all"
+	ConfirmForwarded = "forwarded"
+	ConfirmNone      = "none"
 )
 
 // Resolved is the settings in effect, and where each came from.
@@ -103,6 +111,9 @@ func Load(dir string) (Resolved, []error) {
 		if r.APIScope == "" && clean.APIScope != "" {
 			r.APIScope, r.From[APIScope] = clean.APIScope, l.from
 		}
+		if r.ConfirmLogins == "" && clean.ConfirmLogins != "" {
+			r.ConfirmLogins, r.From[ConfirmLogins] = clean.ConfirmLogins, l.from
+		}
 	}
 	return r, warnings
 }
@@ -131,6 +142,13 @@ func (s Settings) Clean() (Settings, []error) {
 			errs = append(errs, err)
 		} else {
 			out.APIScope = v
+		}
+	}
+	if s.ConfirmLogins != "" {
+		if v, err := CheckConfirm(s.ConfirmLogins); err != nil {
+			errs = append(errs, err)
+		} else {
+			out.ConfirmLogins = v
 		}
 	}
 	return out, errs
@@ -188,6 +206,8 @@ func envSettings() Settings {
 		Tenant:   getenv("SHOOSSH_TENANT"),
 		ClientID: getenv("SHOOSSH_CLIENT_ID"),
 		APIScope: getenv("SHOOSSH_API_SCOPE"),
+
+		ConfirmLogins: getenv("SHOOSSH_CONFIRM_LOGINS"),
 	}
 }
 
@@ -229,4 +249,13 @@ func CheckScope(v string) (string, error) {
 		return "", fmt.Errorf("the API scope is %q, which isn't a scope like api://<app-id>/ssh.login", v)
 	}
 	return v, nil
+}
+
+// CheckConfirm checks a confirm_logins value: all, forwarded or none.
+func CheckConfirm(v string) (string, error) {
+	switch c := strings.ToLower(Clean(v)); c {
+	case ConfirmAll, ConfirmForwarded, ConfirmNone:
+		return c, nil
+	}
+	return "", fmt.Errorf("confirming logins is all, forwarded or none, not %q", v)
 }

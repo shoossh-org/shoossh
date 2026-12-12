@@ -17,8 +17,8 @@ const (
 
 func setup(t *testing.T, policy string) string {
 	t.Helper()
-	for _, n := range []string{"SHOOSSH_TENANT", "SHOOSSH_CLIENT_ID", "SHOOSSH_API_SCOPE",
-		"SHOOSH_TENANT", "SHOOSH_CLIENT_ID", "SHOOSH_API_SCOPE"} {
+	for _, n := range []string{"SHOOSSH_TENANT", "SHOOSSH_CLIENT_ID", "SHOOSSH_API_SCOPE", "SHOOSSH_CONFIRM_LOGINS",
+		"SHOOSH_TENANT", "SHOOSH_CLIENT_ID", "SHOOSH_API_SCOPE", "SHOOSH_CONFIRM_LOGINS"} {
 		t.Setenv(n, "")
 	}
 	dir := t.TempDir()
@@ -113,5 +113,24 @@ func TestChecks(t *testing.T) {
 		if _, err := CheckScope(bad); err == nil {
 			t.Errorf("accepted scope %q", bad)
 		}
+	}
+}
+
+// An organisation can lock confirm_logins; a bad value is skipped.
+func TestConfirmLogins(t *testing.T) {
+	dir := setup(t, `{"confirm_logins":"All"}`)
+	if err := SaveUser(dir, Settings{ConfirmLogins: "none"}); err != nil {
+		t.Fatal(err)
+	}
+	r, warnings := Load(dir)
+	if len(warnings) > 0 || r.ConfirmLogins != ConfirmAll || !r.Locked(ConfirmLogins) {
+		t.Errorf("policy: %q from %q, %v", r.ConfirmLogins, r.From[ConfirmLogins], warnings)
+	}
+
+	dir = setup(t, `{"confirm_logins":"sometimes"}`)
+	t.Setenv("SHOOSSH_CONFIRM_LOGINS", "forwarded")
+	r, warnings = Load(dir)
+	if len(warnings) != 1 || r.ConfirmLogins != ConfirmForwarded || r.From[ConfirmLogins] != FromEnvironment {
+		t.Errorf("bad policy value: %q from %q, %v", r.ConfirmLogins, r.From[ConfirmLogins], warnings)
 	}
 }

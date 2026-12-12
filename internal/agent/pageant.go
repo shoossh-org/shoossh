@@ -12,7 +12,14 @@ import (
 
 // serveOne runs one agent request, length prefix included, through the
 // same code that serves the pipe, and returns the reply with its prefix.
+//
+// Each request is a connection of its own: a Pageant window message comes
+// from any program, so nothing one says about forwarding may carry over to
+// the next.
 func serveOne(a sshagent.Agent, req []byte) []byte {
+	if ag, ok := a.(*Agent); ok {
+		a = ag.Conn()
+	}
 	var out bytes.Buffer
 	_ = sshagent.ServeAgent(a, &oneShot{r: bytes.NewReader(req), w: &out})
 	return out.Bytes()

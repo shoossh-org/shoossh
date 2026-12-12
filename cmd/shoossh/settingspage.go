@@ -118,6 +118,35 @@ func (p *settingsPage) close() {
 type settingsField struct {
 	Name, Label, Value, Placeholder, Hint, Error string
 	Locked                                       bool
+	// Choices makes the field a drop-down list instead of a text box.
+	Choices []settingsChoice
+}
+
+type settingsChoice struct {
+	Value, Label string
+	Selected     bool
+}
+
+// confirmChoices are the choices for confirm_logins; "" means the default
+// from elsewhere (the installer or environment), or none.
+func confirmChoices(selected, inherited string) []settingsChoice {
+	labelOf := map[string]string{
+		settings.ConfirmNone:      "Never",
+		settings.ConfirmForwarded: "Only for requests forwarded from a server",
+		settings.ConfirmAll:       "For every login",
+	}
+	def := "Default: never"
+	if inherited != "" {
+		def = "Default: " + strings.ToLower(labelOf[inherited][:1]) + labelOf[inherited][1:]
+	}
+	choices := []settingsChoice{{Value: "", Label: def}}
+	for _, v := range []string{settings.ConfirmNone, settings.ConfirmForwarded, settings.ConfirmAll} {
+		choices = append(choices, settingsChoice{Value: v, Label: labelOf[v]})
+	}
+	for i := range choices {
+		choices[i].Selected = choices[i].Value == selected
+	}
+	return choices
 }
 
 type settingsView struct {
@@ -229,6 +258,19 @@ func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path 
 		field(settings.APIScope, "API scope", user.APIScope,
 			"Such as api://<app-id>/ssh.login."),
 	}
+	const confirmHint = "A pop-up asks you to allow each login before shoossh signs it. Forwarded requests come from a server you're logged in to with agent forwarding (ssh -A)."
+	confirm := field(settings.ConfirmLogins, "Ask before each SSH login", user.ConfirmLogins, confirmHint)
+	inherited := ""
+	if from := resolved.From[settings.ConfirmLogins]; from != settings.FromUser {
+		inherited = resolved.ConfirmLogins
+	}
+	if confirm.Locked {
+		confirm.Choices = confirmChoices(resolved.ConfirmLogins, "")
+	} else {
+		confirm.Choices = confirmChoices(user.ConfirmLogins, inherited)
+		confirm.Hint = confirmHint // the text box's "leave empty" advice doesn't apply
+	}
+	view.Fields = append(view.Fields, confirm)
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	if err := settingsTemplate.Execute(w, view); err != nil {
 		p.t.logger.Printf("settings: %v", err)
@@ -247,7 +289,8 @@ func (p *settingsPage) save(r *http.Request) (settings.Settings, map[string]stri
 		}
 		return settings.Clean(r.PostForm.Get(name))
 	}
-	s := settings.Settings{Tenant: in(settings.Tenant), ClientID: in(settings.ClientID), APIScope: in(settings.APIScope)}
+	s := settings.Settings{Tenant: in(settings.Tenant), ClientID: in(settings.ClientID), APIScope: in(settings.APIScope),
+		ConfirmLogins: in(settings.ConfirmLogins)}
 	errs := map[string]string{}
 	var err error
 	if s.Tenant != "" {
@@ -265,11 +308,16 @@ func (p *settingsPage) save(r *http.Request) (settings.Settings, map[string]stri
 			errs[settings.APIScope] = err.Error()
 		}
 	}
+	if s.ConfirmLogins != "" {
+		if s.ConfirmLogins, err = settings.CheckConfirm(s.ConfirmLogins); err != nil {
+			errs[settings.ConfirmLogins] = err.Error()
+		}
+	}
 	for k, v := range errs {
 		errs[k] = sentence(v)
 	}
 	typed := settings.Settings{Tenant: r.PostForm.Get(settings.Tenant), ClientID: r.PostForm.Get(settings.ClientID),
-		APIScope: r.PostForm.Get(settings.APIScope)}
+		APIScope: r.PostForm.Get(settings.APIScope), ConfirmLogins: r.PostForm.Get(settings.ConfirmLogins)}
 	if len(errs) > 0 {
 		return typed, errs
 	}
@@ -290,6 +338,8 @@ func resolvedValue(r settings.Resolved, name string) string {
 		return r.ClientID
 	case settings.APIScope:
 		return r.APIScope
+	case settings.ConfirmLogins:
+		return r.ConfirmLogins
 	}
 	return ""
 }

@@ -151,6 +151,8 @@ For the issuer and audience to look like this, the app registration must issue v
 OpenSSH then checks the normal login signature, which proves possession of that same key for this specific connection.
 ([opkssh](https://github.com/openpubkey/opkssh) is prior art for this approach.)
 
+**Confirming signatures.** The agent can ask before signing, with `confirm_logins` set to `all`, `forwarded` or `none` (see [confirming logins](client_installation.md#confirming-logins)). It tells forwarded requests apart with OpenSSH's `session-bind@openssh.com` extension. From OpenSSH 8.9, `ssh` binds each agent connection to the server it's for, with the server's signature over the session ID, which the agent checks. It also marks a connection it opens to relay a forwarded request as forwarding. A server on the far end can add binds of its own but can't remove that mark, so a forwarded request can't pass as a local one. Connections that send no bind, from PuTTY or older clients, count as possibly forwarded. Pageant window messages each count as a connection of their own. The pop-up reads the account from the login request: method `publickey`, or OpenSSH's `publickey-hostbound-v00@openssh.com`. It names servers from `~/.ssh/known_hosts` entries that aren't hashed. On Windows it's a message box; elsewhere it's `ssh-askpass` with `SSH_ASKPASS_PROMPT=confirm`, as `ssh-add -c` uses. One question is shown at a time, and anything but a clear yes refuses. `TestOpenSSHForwarding` checks this against the installed `ssh` and `sshd`.
+
 ## Trying it: the `shoossh` sign-in tool
 
 `shoossh` is a command-line tool that runs the whole flow against Microsoft Entra ID. On Windows the key lives in the TPM; elsewhere it's a software key.
@@ -230,7 +232,7 @@ The first two lines show the state, each with a coloured dot: green when signed 
 
 **Where settings come from.** Each value is taken from the first of these that sets it:
 
-1. **Your organisation's policy**, shown read-only on the Settings page. On Windows, string values `TenantId`, `ClientId` and `ApiScope` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\shoossh`, set by Group Policy or Intune. Elsewhere, `/etc/shoossh/client.json`, in the same form as the user's file.
+1. **Your organisation's policy**, shown read-only on the Settings page. On Windows, string values `TenantId`, `ClientId`, `ApiScope` and `ConfirmLogins` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\shoossh`, set by Group Policy or Intune. Elsewhere, `/etc/shoossh/client.json`, in the same form as the user's file.
 2. **Your own settings**, from the Settings page, in `settings.json` in the shoossh settings folder. An empty box means "use the value below", and the page shows what that is.
 3. **The installer's defaults** (Windows): the same values under `HKEY_CURRENT_USER\SOFTWARE\shoossh`.
 4. **Environment variables**: `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID` and `SHOOSSH_API_SCOPE`.

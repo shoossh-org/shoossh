@@ -51,7 +51,7 @@ To install with the settings already filled in, pass them to the installer. They
 msiexec /i shoossh-<version>-x64.msi /qn TENANT=<tenant-id> CLIENT_ID=<client-id> API_SCOPE=api://<application-id>/ssh.login
 ```
 
-To set values users can't change, use Group Policy or Intune instead. Set the string values `TenantId`, `ClientId` and `ApiScope` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\shoossh`; the Settings page then shows them as read-only.
+To set values users can't change, use Group Policy or Intune instead. Set the string values `TenantId`, `ClientId` and `ApiScope` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\shoossh`; the Settings page then shows them as read-only. `ConfirmLogins` (`all`, `forwarded` or `none`) makes everyone [confirm logins](#confirming-logins).
 
 ### Upgrade and remove
 
@@ -140,14 +140,15 @@ shoossh login --no-browser --redirect-port 8400 ...
 
 Instead of the Settings page or command-line options, the three values can come from:
 
-- environment variables: `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID` and `SHOOSSH_API_SCOPE`;
+- environment variables: `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID`, `SHOOSSH_API_SCOPE` and `SHOOSSH_CONFIRM_LOGINS`;
 - `/etc/shoossh/client.json`, for every user of the computer, set by an administrator. Users can't change these values:
 
 ```json
 {
   "tenant_id": "<tenant-id>",
   "client_id": "<client-id>",
-  "api_scope": "api://<application-id>/ssh.login"
+  "api_scope": "api://<application-id>/ssh.login",
+  "confirm_logins": "forwarded"
 }
 ```
 
@@ -185,6 +186,18 @@ shoossh privileged off
 ```
 
 Without the role, you won't see the menu item.
+
+## Confirming logins
+
+shoossh can ask you with a pop-up before it signs each SSH login. Choose under **Ask before each SSH login** on the Settings page:
+
+- **Never**, the default.
+- **Only for requests forwarded from a server.** If you log in with agent forwarding (`ssh -A`), the server can ask your agent to sign logins to other servers. With this choice you see each one. Your own logins aren't interrupted. PuTTY and SSH clients older than OpenSSH 8.9 don't say whether a request is forwarded, so their logins are asked about too.
+- **For every login.**
+
+The pop-up names the account, and the server when your `~/.ssh/known_hosts` names it, or else its host key fingerprint. **No** is the default button, and no answer within 30 seconds counts as no. Tools that open many connections at once, such as WinSCP or Ansible, ask once per connection.
+
+On Linux the pop-up is the standard `ssh-askpass` dialog: install the `ssh-askpass` package, or point `SSH_ASKPASS` at another one such as `ksshaskpass`. Without one, or without a desktop, logins that need confirming are refused. `shoossh agent --confirm all` sets it on the command line. Where your organisation sets it, the Settings page shows it read-only; otherwise the stricter of the setting and `--confirm` applies.
 
 ## Good to know
 
