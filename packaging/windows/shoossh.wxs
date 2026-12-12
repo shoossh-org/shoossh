@@ -11,7 +11,7 @@
   HKEY_CURRENT_USER\SOFTWARE\shoossh, below anything the organisation's
   policy sets and anything the user chooses in Settings:
     msiexec /i shoossh.msi TENANT=<guid> CLIENT_ID=<guid>
-            API_SCOPE=api://<app-id>/ssh.login PRINCIPALS="root alice"
+            API_SCOPE=api://<app-id>/ssh.login
 
   Built with wixl (msitools) by build.sh.
 -->
@@ -32,8 +32,6 @@
     <CustomAction Id="KeepClientId" Property="CLIENT_ID" Value="[OLD_CLIENT_ID]"/>
     <Property Id="OLD_API_SCOPE"><RegistrySearch Id="OldApiScope" Root="HKCU" Key="SOFTWARE\shoossh" Name="ApiScope" Type="raw"/></Property>
     <CustomAction Id="KeepApiScope" Property="API_SCOPE" Value="[OLD_API_SCOPE]"/>
-    <Property Id="OLD_PRINCIPALS"><RegistrySearch Id="OldPrincipals" Root="HKCU" Key="SOFTWARE\shoossh" Name="Principals" Type="raw"/></Property>
-    <CustomAction Id="KeepPrincipals" Property="PRINCIPALS" Value="[OLD_PRINCIPALS]"/>
 
 
     <Directory Id="TARGETDIR" Name="SourceDir">
@@ -55,7 +53,6 @@
               <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh" Name="TenantId" Type="string" Value="[TENANT]"/>
               <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh" Name="ClientId" Type="string" Value="[CLIENT_ID]"/>
               <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh" Name="ApiScope" Type="string" Value="[API_SCOPE]"/>
-              <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh" Name="Principals" Type="string" Value="[PRINCIPALS]"/>
               <RegistryValue Root="HKCU" Key="SOFTWARE\shoossh\Installed" Name="Defaults" Type="integer" Value="1" KeyPath="yes"/>
             </Component>
           </Directory>
@@ -87,7 +84,6 @@
       <Custom Action="KeepTenantId" After="AppSearch">NOT TENANT AND OLD_TENANT</Custom>
       <Custom Action="KeepClientId" After="AppSearch">NOT CLIENT_ID AND OLD_CLIENT_ID</Custom>
       <Custom Action="KeepApiScope" After="AppSearch">NOT API_SCOPE AND OLD_API_SCOPE</Custom>
-      <Custom Action="KeepPrincipals" After="AppSearch">NOT PRINCIPALS AND OLD_PRINCIPALS</Custom>
       <!-- After FindRelatedProducts (25), which sets WIX_UPGRADE_DETECTED,
            and before InstallValidate (1400) checks for files in use. -->
       <Custom Action="SetTaskkill" Sequence="1390">Installed OR WIX_UPGRADE_DETECTED</Custom>

@@ -32,7 +32,7 @@ func (f *fakeIssuer) issue(ctx context.Context) (*Issued, error) {
 	}
 	exp := f.clock.Add(f.lifetime)
 	c, err := sshcert.New(f.key, sshcert.Options{
-		AccessToken: "tok", KeyID: "user@example.com", Principals: []string{"root"},
+		AccessToken: "tok", KeyID: "user@example.com",
 		ValidBefore: exp, Now: func() time.Time { return *f.clock },
 	})
 	if err != nil {

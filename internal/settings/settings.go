@@ -1,5 +1,5 @@
 // Package settings finds the sign-in settings: the Entra tenant, the client
-// app, the API scope and the Unix accounts to log in as. They can come from
+// app and the API scope. They can come from
 // several places; the most authoritative wins, field by field:
 //
 //  1. the organisation's policy, which the user can't change (Windows:
@@ -7,7 +7,7 @@
 //  2. the user's own settings file, written by the tray's Settings page;
 //  3. defaults written by the installer (Windows: HKCU\SOFTWARE\shoossh);
 //  4. environment variables (SHOOSSH_TENANT, SHOOSSH_CLIENT_ID,
-//     SHOOSSH_API_SCOPE, SHOOSSH_PRINCIPALS).
+//     SHOOSSH_API_SCOPE).
 package settings
 
 import (
@@ -25,10 +25,9 @@ import (
 
 // Settings are the values one source gives; empty means not set there.
 type Settings struct {
-	Tenant     string   `json:"tenant_id,omitempty"`
-	ClientID   string   `json:"client_id,omitempty"`
-	APIScope   string   `json:"api_scope,omitempty"`
-	Principals []string `json:"principals,omitempty"`
+	Tenant   string `json:"tenant_id,omitempty"`
+	ClientID string `json:"client_id,omitempty"`
+	APIScope string `json:"api_scope,omitempty"`
 }
 
 // Source says where a value came from.
@@ -44,10 +43,9 @@ const (
 
 // Field names, for Resolved.From and Locked.
 const (
-	Tenant     = "tenant"
-	ClientID   = "client_id"
-	APIScope   = "api_scope"
-	Principals = "principals"
+	Tenant   = "tenant"
+	ClientID = "client_id"
+	APIScope = "api_scope"
 )
 
 // Resolved is the settings in effect, and where each came from.
@@ -105,9 +103,6 @@ func Load(dir string) (Resolved, []error) {
 		if r.APIScope == "" && clean.APIScope != "" {
 			r.APIScope, r.From[APIScope] = clean.APIScope, l.from
 		}
-		if len(r.Principals) == 0 && len(clean.Principals) > 0 {
-			r.Principals, r.From[Principals] = clean.Principals, l.from
-		}
 	}
 	return r, warnings
 }
@@ -136,13 +131,6 @@ func (s Settings) Clean() (Settings, []error) {
 			errs = append(errs, err)
 		} else {
 			out.APIScope = v
-		}
-	}
-	if len(s.Principals) > 0 {
-		if v, err := CheckPrincipals(s.Principals); err != nil {
-			errs = append(errs, err)
-		} else {
-			out.Principals = v
 		}
 	}
 	return out, errs
@@ -197,10 +185,9 @@ func readFile(path string) (Settings, error) {
 
 func envSettings() Settings {
 	return Settings{
-		Tenant:     getenv("SHOOSSH_TENANT"),
-		ClientID:   getenv("SHOOSSH_CLIENT_ID"),
-		APIScope:   getenv("SHOOSSH_API_SCOPE"),
-		Principals: SplitList(getenv("SHOOSSH_PRINCIPALS")),
+		Tenant:   getenv("SHOOSSH_TENANT"),
+		ClientID: getenv("SHOOSSH_CLIENT_ID"),
+		APIScope: getenv("SHOOSSH_API_SCOPE"),
 	}
 }
 
@@ -210,11 +197,6 @@ func getenv(name string) string {
 		return v
 	}
 	return os.Getenv(strings.Replace(name, "SHOOSSH_", "SHOOSH_", 1))
-}
-
-// SplitList splits a list of names separated by spaces or commas.
-func SplitList(s string) []string {
-	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 }
 
 // Clean removes what copying and pasting a value tends to bring along:
@@ -247,18 +229,4 @@ func CheckScope(v string) (string, error) {
 		return "", fmt.Errorf("the API scope is %q, which isn't a scope like api://<app-id>/ssh.login", v)
 	}
 	return v, nil
-}
-
-// CheckPrincipals cleans Unix account names and checks each.
-func CheckPrincipals(names []string) ([]string, error) {
-	var out []string
-	for _, n := range names {
-		for _, n := range SplitList(Clean(n)) {
-			if !authid.ValidUser(n) {
-				return nil, fmt.Errorf("%q isn't a valid Unix account name", n)
-			}
-			out = append(out, n)
-		}
-	}
-	return out, nil
 }

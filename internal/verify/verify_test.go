@@ -104,9 +104,9 @@ func (f *fixture) sign(claims map[string]any, key *rsa.PrivateKey) string {
 }
 
 // offer returns sshd's %k and %t for a certificate carrying token.
-func (f *fixture) offer(token string, principals ...string) (keyB64, keyType string) {
+func (f *fixture) offer(token string) (keyB64, keyType string) {
 	cert, err := sshcert.New(f.userKey, sshcert.Options{
-		AccessToken: token, KeyID: "test", Principals: principals, ValidBefore: time.Now().Add(time.Hour),
+		AccessToken: token, KeyID: "test", ValidBefore: time.Now().Add(time.Hour),
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -115,7 +115,7 @@ func (f *fixture) offer(token string, principals ...string) (keyB64, keyType str
 }
 
 func (f *fixture) check(user string, claims map[string]any) (*Result, error) {
-	k, typ := f.offer(f.sign(claims, f.entraKey), user)
+	k, typ := f.offer(f.sign(claims, f.entraKey))
 	return f.v.Check(context.Background(), user, typ, k)
 }
 
@@ -128,7 +128,7 @@ func TestAllowsV1TokenAsRoot(t *testing.T) {
 	// The line sshd gets: trust the certificate's own key, for this user only.
 	// The options in between set the session's SHOOSSH_* variables.
 	key := " " + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(mustSSHKey(t, f.userKey))))
-	if !strings.HasPrefix(res.Line, `cert-authority,principals="root",environment="`) || !strings.HasSuffix(res.Line, key) || strings.Count(res.Line, " ") != 2 {
+	if !strings.HasPrefix(res.Line, `cert-authority,principals="shoossh",environment="`) || !strings.HasSuffix(res.Line, key) || strings.Count(res.Line, " ") != 2 {
 		t.Errorf("line = %s", res.Line)
 	}
 	if res.Identity != (Identity{Tenant: tenant, Object: userOID}) || res.Name != "david.cureton@example.com" {
@@ -191,7 +191,7 @@ func TestDenials(t *testing.T) {
 			if tc.signer != nil {
 				signer = tc.signer
 			}
-			k, typ := f.offer(f.sign(c, signer), tc.user)
+			k, typ := f.offer(f.sign(c, signer))
 			_, err := f.v.Check(context.Background(), tc.user, typ, k)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v, want it to mention %q", err, tc.want)
@@ -211,7 +211,7 @@ func TestIgnoresKeysThatAreNotShoossh(t *testing.T) {
 	}
 
 	// A certificate from a real CA, not self-signed.
-	cert, _ := sshcert.New(f.userKey, sshcert.Options{AccessToken: "x", Principals: []string{"root"}, ValidBefore: time.Now().Add(time.Hour)})
+	cert, _ := sshcert.New(f.userKey, sshcert.Options{AccessToken: "x", ValidBefore: time.Now().Add(time.Hour)})
 	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	ca, _ := ssh.NewSignerFromSigner(caKey)
 	_ = cert.SignCert(rand.Reader, ca)
@@ -223,7 +223,7 @@ func TestIgnoresKeysThatAreNotShoossh(t *testing.T) {
 
 func TestRejectsUnsafeUserName(t *testing.T) {
 	f := newFixture(t, "")
-	k, typ := f.offer(f.sign(f.v1Claims(), f.entraKey), "root")
+	k, typ := f.offer(f.sign(f.v1Claims(), f.entraKey))
 	if _, err := f.v.Check(context.Background(), `root" evil`, typ, k); err == nil {
 		t.Error("expected an error for a user name that could break the output line")
 	}
@@ -515,7 +515,7 @@ func TestSessionEnvironment(t *testing.T) {
 			t.Errorf("answer lacks %s: %s", want, res.Line)
 		}
 	}
-	if strings.Contains(res.Line, "UPN_CHANGED") || !strings.HasPrefix(res.Line, `cert-authority,principals="root",environment=`) {
+	if strings.Contains(res.Line, "UPN_CHANGED") || !strings.HasPrefix(res.Line, `cert-authority,principals="shoossh",environment=`) {
 		t.Errorf("answer: %s", res.Line)
 	}
 	// A changed UPN let in by the role is flagged.
@@ -536,17 +536,29 @@ func TestSessionEnvironment(t *testing.T) {
 	}
 }
 
-// A certificate that doesn't list the account is refused here, with the
-// accounts it does list, rather than only by sshd.
-func TestCertificateMustListAccount(t *testing.T) {
+// The certificate names only shoossh's principal, whatever the account:
+// the verifier decides the account. A certificate from an older shoossh,
+// listing accounts instead, is refused with a reason.
+func TestCertificatePrincipal(t *testing.T) {
 	f := newFixture(t, "")
-	k, typ := f.offer(f.sign(f.v1Claims(), f.entraKey), "DavidCureton")
-	_, err := f.v.Check(context.Background(), "root", typ, k)
-	if err == nil || !strings.Contains(err.Error(), "certificate is for DavidCureton, not root") || !strings.Contains(err.Error(), "Settings") {
-		t.Errorf("err = %v", err)
+	tok := f.sign(f.v1Claims(), f.entraKey)
+	k, typ := f.offer(tok)
+	res, err := f.v.Check(context.Background(), "root", typ, k)
+	if err != nil || !strings.HasPrefix(res.Line, `cert-authority,principals="shoossh",`) {
+		t.Fatalf("Check: %v %v", res, err)
 	}
-	k, typ = f.offer(f.sign(f.v1Claims(), f.entraKey), "claude", "root")
-	if _, err := f.v.Check(context.Background(), "root", typ, k); err != nil {
-		t.Errorf("listed: %v", err)
+
+	cert, err := sshcert.New(f.userKey, sshcert.Options{AccessToken: tok, ValidBefore: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert.ValidPrincipals = []string{"root", "claude"}
+	signer, _ := ssh.NewSignerFromSigner(f.userKey)
+	if err := cert.SignCert(rand.Reader, signer); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.v.Check(context.Background(), "root", cert.Type(), base64.StdEncoding.EncodeToString(cert.Marshal()))
+	if err == nil || !strings.Contains(err.Error(), "older shoossh") || !strings.Contains(err.Error(), "root, claude") {
+		t.Errorf("old certificate: %v", err)
 	}
 }

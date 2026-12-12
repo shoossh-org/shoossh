@@ -3,7 +3,6 @@
 package main
 
 import (
-	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -24,7 +23,7 @@ const (
 
 func newPage(t *testing.T, policy string) (*settingsPage, string, string) {
 	t.Helper()
-	for _, n := range []string{"SHOOSSH_TENANT", "SHOOSSH_CLIENT_ID", "SHOOSSH_API_SCOPE", "SHOOSSH_PRINCIPALS", "SHOOSSH_REDIRECT_PORT"} {
+	for _, n := range []string{"SHOOSSH_TENANT", "SHOOSSH_CLIENT_ID", "SHOOSSH_API_SCOPE", "SHOOSSH_REDIRECT_PORT"} {
 		t.Setenv(n, "")
 	}
 	dir := t.TempDir()
@@ -100,7 +99,7 @@ func TestSettingsPage(t *testing.T) {
 		t.Errorf("wrong host: %v %v", resp, err)
 	}
 	good := url.Values{"tenant": {pageTenant}, "client_id": {pageClient}, "api_scope": {"api://" + pageClient + "/ssh.login"},
-		"principals": {"root claude"}, "action": {"save"}}
+		"action": {"save"}}
 	if code, _ := post(t, u, good, "http://evil.example"); code != http.StatusForbidden {
 		t.Errorf("cross-site post: %d", code)
 	}
@@ -141,7 +140,7 @@ func TestSettingsPage(t *testing.T) {
 		t.Fatalf("save: %d\n%s", code, body)
 	}
 	r, _ := settings.Load(dir)
-	if r.Tenant != pageTenant || r.ClientID != pageClient || strings.Join(r.Principals, " ") != "root claude" || !r.Complete() {
+	if r.Tenant != pageTenant || r.ClientID != pageClient || !r.Complete() {
 		t.Errorf("saved %+v", r)
 	}
 }
@@ -170,33 +169,6 @@ func TestSettingsPageInherited(t *testing.T) {
 	_, body := get(t, u)
 	if !strings.Contains(body, `placeholder="`+pageClient+`"`) || !strings.Contains(body, "from an environment variable") {
 		t.Errorf("inherited value not shown")
-	}
-}
-
-// Where accounts are required, Save and sign in asks for them first.
-func TestSettingsPageRequiresAccounts(t *testing.T) {
-	old := requireAccounts
-	requireAccounts = true
-	t.Cleanup(func() { requireAccounts = old })
-	p, u, _ := newPage(t, "")
-	pu, _ := url.Parse(u)
-	_, body := get(t, u)
-	if !strings.Contains(body, "Required: your Windows user name") {
-		t.Error("accounts not marked required")
-	}
-	form := url.Values{"tenant": {pageTenant}, "client_id": {pageClient}, "api_scope": {"api://" + pageClient + "/ssh.login"}, "action": {"save-sign-in"}}
-	_, body = post(t, u, form, "http://"+pu.Host)
-	if !strings.Contains(body, "Enter at least one account") || strings.Contains(body, "Signing in") {
-		t.Errorf("signed in without accounts:\n%s", body)
-	}
-	if _, err := p.t.signInOptions(); !errors.Is(err, errNoSettings) {
-		t.Errorf("signInOptions without accounts: %v", err)
-	}
-	form.Set("principals", "claude root")
-	form.Set("action", "save")
-	post(t, u, form, "http://"+pu.Host)
-	if p.t.accountsMissing() {
-		t.Error("still missing after saving accounts")
 	}
 }
 

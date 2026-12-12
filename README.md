@@ -167,7 +167,7 @@ go build ./cmd/shoossh
 **Step 1: start the agent and sign in.** The refresh token is kept only in the agent's memory, so start the agent first: the tray app (see below), or `shoossh agent` in another terminal. Then sign in. This opens the browser, saves the key and the sign-in details under your user config directory, and hands the refresh token to the agent:
 
 ```
-shoossh agent --principal <unix-user> &
+shoossh agent &
 shoossh login --tenant <directory-tenant-id> --client-id <client-app-id> --api-scope api://shoossh-ssh/ssh.login
 ```
 
@@ -190,10 +190,10 @@ shoossh token --api-scope api://shoossh-ssh/ssh.login
 **Step 3: get an SSH certificate.** This gets a fresh access token from the agent and writes `~/.ssh/id_shoossh`, `id_shoossh.pub` and `id_shoossh-cert.pub`:
 
 ```
-shoossh ssh-cert --principal <unix-user>
+shoossh ssh-cert
 ```
 
-The certificate is signed by the shoossh key itself, and carries the access token in a `pop-token@shoossh.org` extension. It expires when the token does, after about an hour, so run the command again for a new one. `ssh -i ~/.ssh/id_shoossh <unix-user>@<host>` presents it, but a host only accepts it once the token verifier is installed there.
+The certificate is signed by the shoossh key itself, and carries the access token in a `pop-token@shoossh.org` extension. It doesn't list the accounts it may log in as: since it's self-signed, such a list would be your own choice and prove nothing. Every certificate lists the one principal `shoossh`, and the verifier on each host decides which accounts your identity may use, so the same certificate works for `ssh root@host` and `ssh alice@host` alike, as far as that host's grants allow. It expires when the token does, after about an hour, so run the command again for a new one. `ssh -i ~/.ssh/id_shoossh <unix-user>@<host>` presents it, but a host only accepts it once the token verifier is installed there.
 
 `shoossh` remembers the API scope from the last `login` or `token`, so `--api-scope` can usually be left out.
 
@@ -202,7 +202,7 @@ A TPM key can't be written to a file, so with one `ssh-cert` refuses and you use
 **Or let the agent do it.** Instead of running `ssh-cert` every hour, point `ssh` at the shoossh agent from step 1, which is also an SSH agent:
 
 ```
-shoossh agent --principal root --principal alice
+shoossh agent
 ```
 
 The agent offers the current certificate to `ssh`, and signs each login itself, so the key never leaves it and no key file is written. It gets a fresh token and certificate 15 minutes before each one expires (`--renew-before` changes that). It checks that deadline every 15 seconds, so a computer waking from sleep renews straight away. Network errors are retried with backoff, from 30 seconds up to 5 minutes. If Entra refuses the refresh token, the agent forgets it, reports *sign-in required* and stops asking Entra. A new `shoossh login` takes effect at once, without a restart. A newly started agent also reports *sign-in required* until you sign in. If that sign-in created a new key, such as moving to the TPM, the agent switches to it. `shoossh status` shows the agent's state, the certificate's expiry and the next renewal.
@@ -222,16 +222,16 @@ Point `ssh` at the agent:
 | Orange **!** | No usable certificate: sign-in required, or renewal failing after the certificate expired |
 | Grey swoosh | No agent is running |
 
-The first two lines show the state, each with a coloured dot: green when signed in and when the certificate is valid, blue while renewal is being retried, orange-red when you need to act, grey when signed out or stopped. The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. When the tray starts and its agent holds no refresh token, it does this once by itself. It also has **Sign out** (see `shoossh logout`), after which it stays signed out until you choose **Sign in…**, **Renew now**, **Open log** (`tray.log` in the `shoossh` settings folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoossh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. **Settings…** opens a page in your browser for the tenant ID, client ID, API scope and the Unix accounts to log in as. On first run, with nothing set up, it opens by itself, and **Save and sign in** goes straight on to the Microsoft sign-in. The page is served only on `127.0.0.1`, at an address with a fresh secret in it, so another program or user on the computer can't change your settings through it. It also checks the request's host and origin, so a web page can't post to it. It closes after 15 minutes without use.
+The first two lines show the state, each with a coloured dot: green when signed in and when the certificate is valid, blue while renewal is being retried, orange-red when you need to act, grey when signed out or stopped. The menu has **Sign in…**, which signs in again in your browser with the tenant, app, API scope and key from your last sign-in, then renews straight away. When the tray starts and its agent holds no refresh token, it does this once by itself. It also has **Sign out** (see `shoossh logout`), after which it stays signed out until you choose **Sign in…**, **Renew now**, **Open log** (`tray.log` in the `shoossh` settings folder) and **Quit**, which stops the tray and its agent. If an agent is already running, for example `shoossh agent` started separately, the tray shows that agent's state instead, and starts its own if that one stops. **Settings…** opens a page in your browser for the tenant ID, client ID and API scope. On first run, with nothing set up, it opens by itself, and **Save and sign in** goes straight on to the Microsoft sign-in. The page is served only on `127.0.0.1`, at an address with a fresh secret in it, so another program or user on the computer can't change your settings through it. It also checks the request's host and origin, so a web page can't post to it. It closes after 15 minutes without use.
 
 **Where settings come from.** Each value is taken from the first of these that sets it:
 
-1. **Your organisation's policy**, shown read-only on the Settings page. On Windows, string values `TenantId`, `ClientId`, `ApiScope` and `Principals` (accounts separated by spaces) under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\shoossh`, set by Group Policy or Intune. Elsewhere, `/etc/shoossh/client.json`, in the same form as the user's file.
+1. **Your organisation's policy**, shown read-only on the Settings page. On Windows, string values `TenantId`, `ClientId` and `ApiScope` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\shoossh`, set by Group Policy or Intune. Elsewhere, `/etc/shoossh/client.json`, in the same form as the user's file.
 2. **Your own settings**, from the Settings page, in `settings.json` in the shoossh settings folder. An empty box means "use the value below", and the page shows what that is.
 3. **The installer's defaults** (Windows): the same values under `HKEY_CURRENT_USER\SOFTWARE\shoossh`.
-4. **Environment variables**: `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID`, `SHOOSSH_API_SCOPE` and `SHOOSSH_PRINCIPALS`.
+4. **Environment variables**: `SHOOSSH_TENANT`, `SHOOSSH_CLIENT_ID` and `SHOOSSH_API_SCOPE`.
 
-`shoossh login` uses the same settings when `--tenant` and `--client-id` aren't given, and `--principal` on the command line still overrides the accounts. A changed account list takes effect with the next certificate, which the tray gets straight away. On Windows the tray needs at least one account before it signs in, since your Windows user name is rarely an account on the SSH hosts; elsewhere it falls back to your user name. If a certificate doesn't list the account being logged in to, the verifier logs a `DENY` naming the accounts it does list.
+`shoossh login` uses the same settings when `--tenant` and `--client-id` aren't given. There's no setting for which accounts to log in as: you name the account in `ssh <account>@<host>`, and the host's verifier decides whether you may use it.
 
 **Installing on Windows.** `packaging/windows/build.sh` builds `dist/shoossh-<version>-x64.msi` with `wixl` from msitools (`apt install wixl` on Debian). The MSI installs for the current user only, so it needs no administrator rights. It:
 
@@ -243,7 +243,7 @@ The first two lines show the state, each with a coloured dot: green when signed 
 The tray then sets `SSH_AUTH_SOCK` and opens Settings for anything not yet set up. To roll it out with the settings filled in, pass them as properties, which become the installer's defaults:
 
 ```
-msiexec /i shoossh-<version>-x64.msi /qn TENANT=<tenant-id> CLIENT_ID=<client-id> API_SCOPE=api://<app-id>/ssh.login PRINCIPALS="root"
+msiexec /i shoossh-<version>-x64.msi /qn TENANT=<tenant-id> CLIENT_ID=<client-id> API_SCOPE=api://<app-id>/ssh.login
 ```
 
 An upgrade without those properties keeps the ones from before. To lock values so users can't change them, set them by policy instead (see above). Removing shoossh keeps your settings folder (`%APPDATA%\shoossh`), and with it your key. The MSI isn't code-signed yet, so Windows SmartScreen warns before installing it.
@@ -351,7 +351,7 @@ PermitUserEnvironment SHOOSSH_TID,SHOOSSH_OID,SHOOSSH_UPN,SHOOSSH_GRANT,SHOOSSH_
 
 `--connection %C` is optional: it lets the log say where each login came from, as `from=<address>:<port>`. The last line is optional too: it lets the session know who logged in (see below).
 
-For each login, the verifier checks the token's Entra signature, issuer, tenant, audience, expiry and `ssh.login` scope. It also checks that the token is bound to the certificate's key, and that the user has been granted a login as the requested account. If all of that passes, it answers `sshd` with `cert-authority,principals="<user>" <certificate key>`. `sshd` then checks the certificate and the login signature itself. Keys that aren't shoossh certificates get no answer, so `authorized_keys` keeps working alongside it. Each decision is logged as `ALLOW`, naming the grant that matched (the `allow` line, or the file and line), or `DENY` with the reason. Logging in as root needs nothing special: it's a grant like any other, and `sshd`'s default `PermitRootLogin prohibit-password` already permits certificate logins.
+For each login, the verifier checks the token's Entra signature, issuer, tenant, audience, expiry and `ssh.login` scope. It also checks that the token is bound to the certificate's key, and that the user has been granted a login as the requested account. If all of that passes, it answers `sshd` with `cert-authority,principals="shoossh" <certificate key>`. `sshd` then checks the certificate and the login signature itself. The verifier runs for the account the login asks for, so this answer applies to that login only; `principals="shoossh"` matches the fixed principal every shoossh certificate lists, leaving the choice of account to the verifier's grants. A certificate from an older shoossh, which listed accounts instead, is refused with a `DENY` saying to upgrade the client. Keys that aren't shoossh certificates get no answer, so `authorized_keys` keeps working alongside it. Each decision is logged as `ALLOW`, naming the grant that matched (the `allow` line, or the file and line), or `DENY` with the reason. Logging in as root needs nothing special: it's a grant like any other, and `sshd`'s default `PermitRootLogin prohibit-password` already permits certificate logins.
 
 **Who logged in, in the session.** The verifier's answer also asks `sshd` to set these in the session's environment:
 

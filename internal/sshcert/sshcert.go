@@ -28,14 +28,19 @@ const TokenExtension = "pop-token@shoossh.org"
 // new certificate.
 const clockSkew = 5 * time.Minute
 
+// Principal is the one principal every shoossh certificate lists. The
+// certificate is self-signed, so a list of accounts in it would be the
+// user's own choice and decide nothing; the verifier decides which accounts
+// the identity may use, from its allow rules, and tells sshd to accept this
+// principal for whichever account the login asked for.
+const Principal = "shoossh"
+
 // Options describes a certificate.
 type Options struct {
 	// AccessToken is the PoP access token, bound to the signing key.
 	AccessToken string
 	// KeyID identifies the user in sshd's logs, e.g. their UPN.
 	KeyID string
-	// Principals are the Unix account names the certificate may log in as.
-	Principals []string
 	// ValidBefore is when the certificate expires: the token's expiry.
 	ValidBefore time.Time
 	// Now is the current time. Defaults to time.Now.
@@ -47,9 +52,6 @@ type Options struct {
 func New(key crypto.Signer, opts Options) (*ssh.Certificate, error) {
 	if opts.AccessToken == "" {
 		return nil, errors.New("sshcert: no access token")
-	}
-	if len(opts.Principals) == 0 {
-		return nil, errors.New("sshcert: no principals")
 	}
 	now := time.Now
 	if opts.Now != nil {
@@ -88,7 +90,7 @@ func New(key crypto.Signer, opts Options) (*ssh.Certificate, error) {
 		Serial:          serialNum,
 		CertType:        ssh.UserCert,
 		KeyId:           opts.KeyID,
-		ValidPrincipals: opts.Principals,
+		ValidPrincipals: []string{Principal},
 		ValidAfter:      uint64(now().Add(-clockSkew).Unix()),
 		ValidBefore:     uint64(opts.ValidBefore.Unix()),
 		Permissions: ssh.Permissions{

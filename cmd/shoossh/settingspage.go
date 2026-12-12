@@ -190,9 +190,7 @@ func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path 
 		user, errs = p.save(r)
 		if len(errs) == 0 {
 			view.Saved = "Saved."
-			if r.PostForm.Get("action") == "save-sign-in" && p.t.accountsMissing() {
-				errs[settings.Principals] = "Enter at least one account to log in as, then sign in."
-			} else if r.PostForm.Get("action") == "save-sign-in" {
+			if r.PostForm.Get("action") == "save-sign-in" {
 				view.Saved = "Saved. Signing in: the Microsoft sign-in page opens next."
 				view.Done = true
 				go func() {
@@ -230,8 +228,6 @@ func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path 
 			"The shoossh app registration's ID, a GUID."),
 		field(settings.APIScope, "API scope", user.APIScope,
 			"Such as api://<app-id>/ssh.login."),
-		field(settings.Principals, "Accounts to log in as", strings.Join(user.Principals, " "),
-			accountsHint(p.t.accountsMissing())),
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	if err := settingsTemplate.Execute(w, view); err != nil {
@@ -252,9 +248,6 @@ func (p *settingsPage) save(r *http.Request) (settings.Settings, map[string]stri
 		return settings.Clean(r.PostForm.Get(name))
 	}
 	s := settings.Settings{Tenant: in(settings.Tenant), ClientID: in(settings.ClientID), APIScope: in(settings.APIScope)}
-	if v := in(settings.Principals); v != "" {
-		s.Principals = settings.SplitList(v)
-	}
 	errs := map[string]string{}
 	var err error
 	if s.Tenant != "" {
@@ -272,16 +265,11 @@ func (p *settingsPage) save(r *http.Request) (settings.Settings, map[string]stri
 			errs[settings.APIScope] = err.Error()
 		}
 	}
-	if len(s.Principals) > 0 {
-		if s.Principals, err = settings.CheckPrincipals(s.Principals); err != nil {
-			errs[settings.Principals] = err.Error()
-		}
-	}
 	for k, v := range errs {
 		errs[k] = sentence(v)
 	}
 	typed := settings.Settings{Tenant: r.PostForm.Get(settings.Tenant), ClientID: r.PostForm.Get(settings.ClientID),
-		APIScope: r.PostForm.Get(settings.APIScope), Principals: settings.SplitList(r.PostForm.Get(settings.Principals))}
+		APIScope: r.PostForm.Get(settings.APIScope)}
 	if len(errs) > 0 {
 		return typed, errs
 	}
@@ -302,8 +290,6 @@ func resolvedValue(r settings.Resolved, name string) string {
 		return r.ClientID
 	case settings.APIScope:
 		return r.APIScope
-	case settings.Principals:
-		return strings.Join(r.Principals, " ")
 	}
 	return ""
 }
@@ -325,12 +311,4 @@ func sameOrigin(r *http.Request, host string) bool {
 	}
 	o := r.Header.Get("Origin")
 	return o == "http://"+host || (o == "" && r.Header.Get("Sec-Fetch-Site") == "same-origin")
-}
-
-func accountsHint(missing bool) string {
-	h := "Unix account names on your SSH hosts, separated by spaces, such as root. Takes effect with the next certificate."
-	if missing {
-		h = "Required: your Windows user name usually isn't an account on your SSH hosts. " + h
-	}
-	return h
 }

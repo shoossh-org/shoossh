@@ -7,10 +7,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"github.com/shoossh-org/shoossh/internal/settings"
 	"io/fs"
 	"os"
-	"os/user"
 	"path/filepath"
 	"strings"
 	"time"
@@ -23,9 +21,8 @@ import (
 
 func newSSHCertCmd(g *globalFlags) *cobra.Command {
 	var (
-		apiScopes  []string
-		principals []string
-		out        string
+		apiScopes []string
+		out       string
 	)
 	cmd := &cobra.Command{
 		Use:   "ssh-cert",
@@ -49,10 +46,6 @@ Run it again for a new certificate when the token expires.`,
 			if _, ok := key.(*ecdsa.PrivateKey); !ok {
 				return errors.New("the key is in the TPM and can't be written to a file; run 'shoossh agent' instead, which signs SSH logins with it")
 			}
-			principals, err = defaultPrincipals(g, principals)
-			if err != nil {
-				return err
-			}
 			tok, err := tokenFromAgent(g, apiScopes, false)
 			if err != nil {
 				return err
@@ -65,7 +58,6 @@ Run it again for a new certificate when the token expires.`,
 			cert, err := sshcert.New(key, sshcert.Options{
 				AccessToken: tok.AccessToken,
 				KeyID:       keyID,
-				Principals:  principals,
 				ValidBefore: tok.ExpiresAt,
 			})
 			if err != nil {
@@ -86,15 +78,13 @@ Run it again for a new certificate when the token expires.`,
 			stderr := cmd.ErrOrStderr()
 			fmt.Fprintf(stderr, "Wrote SSH certificate %s\n", out+"-cert.pub")
 			fmt.Fprintf(stderr, "  for:        %s\n", keyID)
-			fmt.Fprintf(stderr, "  principals: %s\n", strings.Join(principals, ", "))
 			fmt.Fprintf(stderr, "  valid until %s (when the access token expires)\n", tok.ExpiresAt.Local().Format(time.RFC1123))
-			fmt.Fprintf(stderr, "Connect with: ssh -i %s %s@<host>\n", out, principals[0])
+			fmt.Fprintf(stderr, "Connect with: ssh -i %s <account>@<host>\n", out)
 			return nil
 		},
 	}
 	f := cmd.Flags()
 	f.StringSliceVar(&apiScopes, "api-scope", splitEnv("SHOOSSH_API_SCOPE"), "API scope to request (defaults to the last one used)")
-	f.StringSliceVar(&principals, "principal", nil, "Unix account name(s) the certificate may log in as (default: the current user)")
 	f.StringVar(&out, "out", "~/.ssh/id_shoossh", "path of the SSH private key; the certificate is written next to it")
 	return cmd
 }
@@ -158,27 +148,6 @@ func expandHome(p string) string {
 		}
 	}
 	return p
-}
-
-// defaultPrincipals returns principals, else the accounts in the settings,
-// else the current user's name if none
-// are given. On Windows the name is the part after DOMAIN\.
-func defaultPrincipals(g *globalFlags, principals []string) ([]string, error) {
-	if len(principals) > 0 {
-		return principals, nil
-	}
-	if r, _ := settings.Load(g.dir); len(r.Principals) > 0 {
-		return r.Principals, nil
-	}
-	u, err := user.Current()
-	if err != nil {
-		return nil, fmt.Errorf("no --principal given and the current user is unknown: %w", err)
-	}
-	name := u.Username
-	if i := strings.LastIndexByte(name, '\\'); i >= 0 {
-		name = name[i+1:]
-	}
-	return []string{name}, nil
 }
 
 // certKeyID is the certificate's Key ID, shown in sshd's logs.

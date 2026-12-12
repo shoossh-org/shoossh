@@ -26,7 +26,6 @@ func TestCertificateCarriesTokenAndChecksOut(t *testing.T) {
 	cert, err := New(key, Options{
 		AccessToken: "header.payload.sig",
 		KeyID:       "user@example.com",
-		Principals:  []string{"alice"},
 		ValidBefore: exp,
 	})
 	if err != nil {
@@ -44,19 +43,19 @@ func TestCertificateCarriesTokenAndChecksOut(t *testing.T) {
 		t.Fatalf("Token() = %q, %v", tok, err)
 	}
 
-	// What sshd does after the verifier answers "cert-authority <cert key>":
-	// trust the cert's own key as CA, then check principal, validity and
-	// signature.
+	// What sshd does after the verifier answers
+	// cert-authority,principals="shoossh" <cert key>: trust the cert's own
+	// key as CA, then check the principal, validity and signature.
 	checker := &ssh.CertChecker{
 		IsUserAuthority: func(auth ssh.PublicKey) bool {
 			return string(auth.Marshal()) == string(cert.Key.Marshal())
 		},
 	}
-	if err := checker.CheckCert("alice", cert); err != nil {
-		t.Errorf("CheckCert(alice): %v", err)
+	if len(cert.ValidPrincipals) != 1 || cert.ValidPrincipals[0] != Principal {
+		t.Errorf("principals %v, want only %q", cert.ValidPrincipals, Principal)
 	}
-	if err := checker.CheckCert("bob", cert); err == nil {
-		t.Error("certificate must not be valid for a principal it doesn't list")
+	if err := checker.CheckCert(Principal, cert); err != nil {
+		t.Errorf("CheckCert(%s): %v", Principal, err)
 	}
 
 	// The certificate survives the authorized_keys / -cert.pub text format.
@@ -75,7 +74,7 @@ func TestCertificateCarriesTokenAndChecksOut(t *testing.T) {
 
 func TestTokenRejectsCertificateSignedByAnotherKey(t *testing.T) {
 	userKey, caKey := newKey(t), newKey(t)
-	cert, err := New(userKey, Options{AccessToken: "t", Principals: []string{"a"}, ValidBefore: time.Now().Add(time.Hour)})
+	cert, err := New(userKey, Options{AccessToken: "t", ValidBefore: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,22 +88,8 @@ func TestTokenRejectsCertificateSignedByAnotherKey(t *testing.T) {
 }
 
 func TestExpiredTokenRefused(t *testing.T) {
-	_, err := New(newKey(t), Options{AccessToken: "t", Principals: []string{"a"}, ValidBefore: time.Now().Add(-time.Minute)})
+	_, err := New(newKey(t), Options{AccessToken: "t", ValidBefore: time.Now().Add(-time.Minute)})
 	if err == nil {
 		t.Error("expected an error for an expired token")
-	}
-}
-
-// Logging in as root is a main use: a certificate issued for root must work.
-func TestRootPrincipal(t *testing.T) {
-	cert, err := New(newKey(t), Options{AccessToken: "t", Principals: []string{"root"}, ValidBefore: time.Now().Add(time.Hour)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	checker := &ssh.CertChecker{IsUserAuthority: func(auth ssh.PublicKey) bool {
-		return string(auth.Marshal()) == string(cert.Key.Marshal())
-	}}
-	if err := checker.CheckCert("root", cert); err != nil {
-		t.Errorf("CheckCert(root): %v", err)
 	}
 }

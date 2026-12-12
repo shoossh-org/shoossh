@@ -26,7 +26,7 @@ func newKey(t *testing.T) *ecdsa.PrivateKey {
 func newCert(t *testing.T, key *ecdsa.PrivateKey, validFor time.Duration) *ssh.Certificate {
 	t.Helper()
 	c, err := sshcert.New(key, sshcert.Options{
-		AccessToken: "tok", KeyID: "user@example.com", Principals: []string{"root"},
+		AccessToken: "tok", KeyID: "user@example.com",
 		ValidBefore: time.Now().Add(validFor),
 	})
 	if err != nil {

@@ -5,7 +5,7 @@
 // and its type (%t). For a valid shoossh certificate whose token allows that
 // user, the verifier prints one authorized_keys line:
 //
-//	cert-authority,principals="<user>" <certificate's own key>
+//	cert-authority,principals="shoossh" <certificate's own key>
 //
 // sshd then checks the certificate's signature, validity and principals, and
 // the client's login signature, which proves possession of the key for this
@@ -150,11 +150,12 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 	if name != "" {
 		identity += " (" + name + ")"
 	}
-	// sshd checks this too, but only says "not a listed principal" in its
-	// own log: say which accounts the certificate is for, and how to fix it.
-	if !slices.Contains(cert.ValidPrincipals, user) {
-		return nil, fmt.Errorf("%s's certificate is for %s, not %s; add %s to the accounts to log in as, in shoossh's Settings",
-			identity, listOrNone(cert.ValidPrincipals), user, user)
+	// The certificate lists only shoossh's fixed principal; the account is
+	// decided here, below. An older client's certificate lists accounts
+	// instead: sshd would refuse it anyway, so say why.
+	if !slices.Contains(cert.ValidPrincipals, sshcert.Principal) {
+		return nil, fmt.Errorf("%s's certificate is from an older shoossh (it lists %s, not %q); upgrade shoossh on the client",
+			identity, listOrNone(cert.ValidPrincipals), sshcert.Principal)
 	}
 	if req := v.Config.RequireRoles; len(req) > 0 && !slices.ContainsFunc(req, func(r string) bool {
 		return slices.Contains(claims.Roles, r)
@@ -172,7 +173,7 @@ func (v *Verifier) Check(ctx context.Context, user, keyType, keyB64 string) (*Re
 	}
 	keyLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert.Key)))
 	return &Result{
-		Line:     fmt.Sprintf("cert-authority,principals=%q%s %s", user, environment(id, name, where, note != ""), keyLine),
+		Line:     fmt.Sprintf("cert-authority,principals=%q%s %s", sshcert.Principal, environment(id, name, where, note != ""), keyLine),
 		User:     user,
 		Identity: id,
 		Name:     name,

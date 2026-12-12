@@ -11,7 +11,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -262,8 +261,6 @@ func (t *trayApp) refresh() {
 		note = "Signing in: finish in your browser"
 	case signInErr != "":
 		note = "Sign-in failed: " + signInErr
-	case running && t.accountsMissing():
-		note = "Set the accounts to log in as, in Settings"
 	case !running && agentErr != nil:
 		note = shorten(agentErr.Error())
 		if errors.Is(agentErr, fs.ErrNotExist) {
@@ -340,21 +337,6 @@ func (t *trayApp) refresh() {
 // in starts with the Settings page.
 var errNoSettings = errors.New("no sign-in settings yet")
 
-// requireAccounts: on Windows the user name is rarely an account on the
-// SSH hosts, so the tray asks for the accounts rather than falling back to
-// it. A variable for tests.
-var requireAccounts = runtime.GOOS == "windows"
-
-// accountsMissing reports whether the accounts to log in as still need
-// setting: none in the settings and no --principal.
-func (t *trayApp) accountsMissing() bool {
-	if !requireAccounts || len(t.opts.principals) > 0 {
-		return false
-	}
-	r, _ := settings.Load(t.g.dir)
-	return len(r.Principals) == 0
-}
-
 // signInOptions takes the tenant, app and API scope from the settings
 // (policy, the user's own, the installer's, the environment), falling
 // back to the last sign-in for any that are unset, and keeps the key where
@@ -384,7 +366,7 @@ func (t *trayApp) signInOptions() (signInOptions, error) {
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return signInOptions{}, err
 	}
-	if tenant == "" || clientID == "" || len(scopes) == 0 || t.accountsMissing() {
+	if tenant == "" || clientID == "" || len(scopes) == 0 {
 		return signInOptions{}, errNoSettings
 	}
 	sch, err := entra.ParseScheme(scheme)

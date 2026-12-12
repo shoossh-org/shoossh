@@ -17,8 +17,8 @@ const (
 
 func setup(t *testing.T, policy string) string {
 	t.Helper()
-	for _, n := range []string{"SHOOSSH_TENANT", "SHOOSSH_CLIENT_ID", "SHOOSSH_API_SCOPE", "SHOOSSH_PRINCIPALS",
-		"SHOOSH_TENANT", "SHOOSH_CLIENT_ID", "SHOOSH_API_SCOPE", "SHOOSH_PRINCIPALS"} {
+	for _, n := range []string{"SHOOSSH_TENANT", "SHOOSSH_CLIENT_ID", "SHOOSSH_API_SCOPE",
+		"SHOOSH_TENANT", "SHOOSH_CLIENT_ID", "SHOOSH_API_SCOPE"} {
 		t.Setenv(n, "")
 	}
 	dir := t.TempDir()
@@ -36,7 +36,7 @@ func TestPrecedence(t *testing.T) {
 	t.Setenv("SHOOSSH_TENANT", tB)
 	t.Setenv("SHOOSSH_CLIENT_ID", cA)
 	t.Setenv("SHOOSSH_API_SCOPE", "api://env/ssh.login")
-	if err := SaveUser(dir, Settings{Tenant: tB, APIScope: "api://user/ssh.login", Principals: []string{"root", "claude"}}); err != nil {
+	if err := SaveUser(dir, Settings{Tenant: tB, APIScope: "api://user/ssh.login"}); err != nil {
 		t.Fatal(err)
 	}
 	r, warnings := Load(dir)
@@ -53,23 +53,21 @@ func TestPrecedence(t *testing.T) {
 	if r.ClientID != cA || r.From[ClientID] != FromEnvironment {
 		t.Errorf("client %s from %q", r.ClientID, r.From[ClientID])
 	}
-	if strings.Join(r.Principals, " ") != "root claude" || !r.Complete() {
-		t.Errorf("principals %v, complete %v", r.Principals, r.Complete())
+	if !r.Complete() {
+		t.Error("not complete")
 	}
 }
 
 // A bad value is skipped with a warning; the next source fills the gap.
 func TestInvalidValuesSkipped(t *testing.T) {
+	// An older file's "principals" is ignored.
 	dir := setup(t, `{"tenant_id":"contoso.com","principals":["ok","bad name\""]}`)
 	t.Setenv("SHOOSSH_TENANT", " "+strings.ToUpper(tB)+"\x01")
 	r, warnings := Load(dir)
 	if r.Tenant != tB || r.From[Tenant] != FromEnvironment {
 		t.Errorf("tenant %s from %q", r.Tenant, r.From[Tenant])
 	}
-	if len(r.Principals) != 0 {
-		t.Errorf("principals %v", r.Principals)
-	}
-	if len(warnings) != 2 || !strings.Contains(warnings[0].Error(), "policy") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0].Error(), "policy") {
 		t.Errorf("warnings %v", warnings)
 	}
 }
@@ -79,7 +77,7 @@ func TestSaveUser(t *testing.T) {
 	if err := SaveUser(dir, Settings{Tenant: "not a guid"}); err == nil {
 		t.Error("saved an invalid tenant")
 	}
-	if err := SaveUser(dir, Settings{Tenant: tA, Principals: []string{"root, claude"}}); err != nil {
+	if err := SaveUser(dir, Settings{Tenant: tA}); err != nil {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(filepath.Join(dir, FileName))
@@ -87,7 +85,7 @@ func TestSaveUser(t *testing.T) {
 		t.Fatalf("settings file: %v, %v", fi, err)
 	}
 	s, err := ReadUser(dir)
-	if err != nil || s.Tenant != tA || strings.Join(s.Principals, " ") != "root claude" {
+	if err != nil || s.Tenant != tA {
 		t.Errorf("read back %+v, %v", s, err)
 	}
 	if r, _ := Load(dir); r.Complete() {
