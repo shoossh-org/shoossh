@@ -20,7 +20,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/openpubkey/openpubkey/util"
 	"github.com/shoossh-org/shoossh/internal/agent"
 	"github.com/shoossh-org/shoossh/internal/authid"
 	"github.com/shoossh-org/shoossh/internal/dpop"
@@ -314,7 +313,7 @@ func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Sess
 		RedirectPort: o.redirectPort,
 	}
 	if o.browser {
-		cfg.OpenURL = util.OpenUrl
+		cfg.OpenURL = openBrowser
 	}
 	res, err := entra.Login(ctx, cfg, prover)
 	if err != nil {

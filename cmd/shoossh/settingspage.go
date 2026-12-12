@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/openpubkey/openpubkey/util"
 	"github.com/shoossh-org/shoossh/internal/settings"
 )
 
@@ -30,7 +29,7 @@ var settingsTemplate = template.Must(template.New("settings").Parse(settingsHTML
 const settingsIdle = 15 * time.Minute
 
 // openURL opens a URL in the default browser; a variable for tests.
-var openURL = util.OpenUrl
+var openURL = openBrowser
 
 // settingsPage is the tray's Settings page: a form served on the loopback
 // interface while it's open. Its URL carries a fresh secret, so another
