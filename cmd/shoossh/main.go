@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/openpubkey/openpubkey/util"
 	"github.com/shoossh-org/shoossh/internal/agent"
@@ -139,6 +140,13 @@ works without an agent, but the sign-in then lasts only for this command.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if tenant == "" || clientID == "" {
 				return errors.New("--tenant and --client-id are required (or set SHOOSSH_TENANT and SHOOSSH_CLIENT_ID)")
+			}
+			var err error
+			if tenant, err = checkGUID("the tenant ID (--tenant, SHOOSSH_TENANT)", tenant); err != nil {
+				return err
+			}
+			if clientID, err = checkGUID("the client ID (--client-id, SHOOSSH_CLIENT_ID)", clientID); err != nil {
+				return err
 			}
 			scheme, err := entra.ParseScheme(schemeName)
 			if err != nil {
@@ -507,4 +515,37 @@ func printAgentStatus(out io.Writer, g *globalFlags) {
 	if st.State != agent.StateOK && st.LastError != "" {
 		fmt.Fprintf(out, "Last error:     %s\n", st.LastError)
 	}
+}
+
+// cleanSetting removes what copying and pasting a value tends to bring
+// along: surrounding spaces, control characters and invisible Unicode
+// format characters (zero-width spaces, byte order marks). The result is
+// still checked, so this can't turn a wrong value into an accepted one.
+func cleanSetting(v string) string {
+	v = strings.Map(func(r rune) rune {
+		if r == ' ' || (r >= 0x20 && r != 0x7f && !unicode.Is(unicode.Cf, r)) {
+			return r
+		}
+		return -1
+	}, v)
+	return strings.TrimSpace(v)
+}
+
+// checkGUID cleans an Entra ID given as a setting and checks that it's a
+// GUID, so a bad value fails here, not later inside a URL.
+func checkGUID(what, v string) (string, error) {
+	v = cleanSetting(v)
+	if authid.IsGUID(v) {
+		return strings.ToLower(v), nil
+	}
+	return "", fmt.Errorf("%s is %q, which isn't a GUID like 00000000-0000-0000-0000-000000000000", what, v)
+}
+
+// checkScope cleans an API scope given as a setting and checks it.
+func checkScope(v string) (string, error) {
+	v = cleanSetting(v)
+	if v == "" || strings.Contains(v, " ") {
+		return "", fmt.Errorf("the API scope (SHOOSSH_API_SCOPE) is %q, which isn't a scope like api://<app-id>/ssh.login", v)
+	}
+	return v, nil
 }

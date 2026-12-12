@@ -251,7 +251,12 @@ func (t *trayApp) refresh() {
 		t.signIn.SetTitle("Signing in…")
 		t.signIn.Disable()
 	} else if _, err := t.signInOptions(); err != nil {
-		t.signIn.SetTitle("Sign in… (run 'shoossh login' once first)")
+		// Say what's wrong; clicking again can't help until it's fixed.
+		if err.Error() == "no saved sign-in settings" {
+			t.signIn.SetTitle("Sign in… (set SHOOSSH_TENANT, SHOOSSH_CLIENT_ID and SHOOSSH_API_SCOPE)")
+		} else {
+			t.signIn.SetTitle("Sign in… (" + shorten(err.Error()) + ")")
+		}
 		t.signIn.Disable()
 	} else {
 		title := "Sign in again…"
@@ -286,6 +291,19 @@ func (t *trayApp) signInOptions() (signInOptions, error) {
 	}
 	if s.TenantID == "" || s.ClientID == "" || len(s.APIScopes) == 0 {
 		return signInOptions{}, errors.New("no saved sign-in settings")
+	}
+	// Settings typed or pasted into the environment can be wrong in ways
+	// that only show up inside a URL: check them before the browser opens.
+	if s.TenantID, err = checkGUID("SHOOSSH_TENANT", s.TenantID); err != nil {
+		return signInOptions{}, err
+	}
+	if s.ClientID, err = checkGUID("SHOOSSH_CLIENT_ID", s.ClientID); err != nil {
+		return signInOptions{}, err
+	}
+	for i, scope := range s.APIScopes {
+		if s.APIScopes[i], err = checkScope(scope); err != nil {
+			return signInOptions{}, err
+		}
 	}
 	scheme, err := entra.ParseScheme(s.Scheme)
 	if err != nil {
