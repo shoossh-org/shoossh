@@ -1,4 +1,4 @@
-# shoosh
+# shoosh (shoossh)
 
 **SSH sign-in with short-lived, proof-of-possession access tokens, backed by a TPM key on Windows.**
 
