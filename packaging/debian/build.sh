@@ -18,6 +18,11 @@ cd "$top"
 if [ -z "${VERSION:-}" ]; then
 	if tag=$(git describe --tags --exact-match 2>/dev/null); then
 		VERSION=${tag#v}
+		# Changes not yet committed on top of a release: sorts after it,
+		# so it can't be mistaken for the release itself.
+		if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+			VERSION="$VERSION+dirty"
+		fi
 	else
 		# Before the first release: 0.1.0~git<date>.<commit>, sorting before 0.1.0.
 		VERSION="0.1.0~git$(git log -1 --format=%cd --date=format:%Y%m%d).$(git rev-parse --short=7 HEAD)"

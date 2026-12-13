@@ -154,7 +154,7 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 
 	callbackHTML := cfg.CallbackHTML
 	if callbackHTML == "" {
-		callbackHTML = withVersion(defaultCallbackHTML, cfg.Version)
+		callbackHTML = withFavicon(withVersion(defaultCallbackHTML, cfg.Version), cfg.Favicon)
 	}
 	var exchanged sync.Mutex // one code exchange per sign-in
 	done := false
@@ -249,6 +249,16 @@ func Login(ctx context.Context, cfg Config, prover *dpop.Prover) (*LoginResult, 
 	}
 	result.PoPHonoured = tokens.TokenType != "" && equalFold(tokens.TokenType, scheme.expectedTokenType())
 	return result, nil
+}
+
+// withFavicon fills the page's icon link, or removes it. Only a data: URI
+// is used, so the page never loads anything from elsewhere.
+func withFavicon(page, uri string) string {
+	line := ""
+	if strings.HasPrefix(uri, "data:image/") {
+		line = `<link rel="icon" href="` + html.EscapeString(uri) + `">`
+	}
+	return strings.Replace(page, "<!--favicon-->", line, 1)
 }
 
 // withVersion fills the page's version line, or removes it when there's

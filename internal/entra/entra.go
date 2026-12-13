@@ -104,6 +104,9 @@ type Config struct {
 	// Version, if set, is shown on the default page after sign-in, so the
 	// user can see which shoossh signed them in.
 	Version string
+	// Favicon, if set, is the default page's icon: a data: URI, so the page
+	// still loads nothing from the network.
+	Favicon string
 }
 
 // IssuerURL returns the OIDC issuer for the configuration.

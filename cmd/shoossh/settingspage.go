@@ -114,7 +114,10 @@ func (p *settingsPage) close() {
 }
 
 type settingsView struct {
-	Action   string
+	Action string
+	// Favicon is a data: URI; html/template allows it in href only as a
+	// template.URL.
+	Favicon  template.URL
 	Fields   []settingsField
 	Saved    string
 	Problems []string
@@ -146,7 +149,7 @@ func (p *settingsPage) about() []aboutLine {
 
 func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path string) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	h.Set("X-Frame-Options", "DENY")
 	// same-origin, not no-referrer: the secret address still never goes to
 	// another site, but under no-referrer browsers must send "Origin: null"
@@ -166,7 +169,7 @@ func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path 
 	p.mu.Unlock()
 
 	user, _ := settings.ReadUser(p.t.g.dir)
-	view := settingsView{Action: path, About: p.about()}
+	view := settingsView{Action: path, About: p.about(), Favicon: template.URL(faviconURI())}
 	errs := map[string]string{}
 	switch r.Method {
 	case http.MethodGet:
