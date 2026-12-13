@@ -206,5 +206,6 @@ On Linux the pop-up is the standard `ssh-askpass` dialog: install the `ssh-askpa
 
 - **Your sign-in isn't saved to disk.** After you restart the computer, or quit the tray app, you sign in again. The tray app does this by itself when it starts, often without a prompt if your browser is still signed in to Microsoft.
 - **Sign out** in the tray, or `shoossh logout`, ends your sign-in straight away. New SSH logins then need a new sign-in.
+- **Your other SSH keys can go in shoossh too.** Add them with `ssh-add`; they're kept in memory only, and offered after your shoossh pass (see the [tray manual](shoossh-tray.md#your-other-ssh-keys)).
 - **Your key stays on your computer.** On Windows it's created in the TPM chip and can't be copied off. On Linux it's a file in `~/.config/shoossh` that only you can read.
 - How to use the tray is in its [user manual](shoossh-tray.md), and more detail in [Technical details](technical.md).

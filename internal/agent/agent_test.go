@@ -91,7 +91,7 @@ func TestExpiredCertificateIsWithdrawn(t *testing.T) {
 	}
 }
 
-func TestRefusesOtherKeysAndChanges(t *testing.T) {
+func TestKeepsShooshKey(t *testing.T) {
 	key := newKey(t)
 	a, _ := New(key)
 	_ = a.SetCertificate(newCert(t, key, time.Hour))
@@ -102,14 +102,14 @@ func TestRefusesOtherKeysAndChanges(t *testing.T) {
 	if _, err := c.Sign(otherPub, []byte("x")); err == nil {
 		t.Error("signed for a key the agent doesn't hold")
 	}
-	if err := c.Add(sshagent.AddedKey{PrivateKey: other}); err == nil {
-		t.Error("Add should be refused")
+	if err := c.Remove(a.Certificate()); err == nil {
+		t.Error("removing the shoossh certificate should be refused")
 	}
-	if err := c.RemoveAll(); err == nil {
-		t.Error("RemoveAll should be refused")
+	if err := c.RemoveAll(); err != nil {
+		t.Errorf("RemoveAll: %v", err)
 	}
 	if keys, _ := c.List(); len(keys) != 1 {
-		t.Error("the certificate should survive refused changes")
+		t.Error("the certificate should survive ssh-add -d and -D")
 	}
 
 	if err := a.SetCertificate(newCert(t, other, time.Hour)); err == nil {

@@ -113,6 +113,10 @@ func confirmer(logger *log.Logger) agent.ConfirmFunc {
 		ok, err := askUser(confirmTitle, text, confirmTimeout)
 		what := "a signature"
 		switch {
+		case r.Key != nil && r.Login:
+			what = "a login as " + r.User + " with the added key " + r.Key.Describe()
+		case r.Key != nil:
+			what = "a signature with the added key " + r.Key.Describe()
 		case r.Sudo:
 			what = "sudo as " + r.User + " on " + r.SudoHost
 		case r.Login:
@@ -144,7 +148,14 @@ func confirmText(r agent.SignRequest, names func(ssh.PublicKey) string) string {
 		return "the server with host key " + fp
 	}
 	var b strings.Builder
-	if r.Sudo {
+	if r.Key != nil {
+		// A key added with ssh-add, not the shoossh certificate.
+		if r.Login {
+			fmt.Fprintf(&b, "Log in as %s on %s, with your key %s.\n\n", r.User, server(r.Host), r.Key.Describe())
+		} else {
+			fmt.Fprintf(&b, "A program asked shoossh to sign something that isn't an SSH login, with your key %s.\n\n", r.Key.Describe())
+		}
+	} else if r.Sudo {
 		// The host names itself; with a forwarded agent, Via says which
 		// server really asked.
 		fmt.Fprintf(&b, "Run sudo as %s on %s, without a password.\n\n", r.User, r.SudoHost)

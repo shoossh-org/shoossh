@@ -107,6 +107,9 @@ type SignRequest struct {
 	// Host is the host key of the server being logged in to, and Via that
 	// of the server a forwarded request comes from; nil if not known.
 	Host, Via ssh.PublicKey
+	// Key is set when the request is for a key added with ssh-add, rather
+	// than the shoossh certificate.
+	Key *AddedKeyInfo
 	// loginKey is the key or certificate a login request is signed for.
 	loginKey []byte
 }
@@ -200,14 +203,28 @@ func (c *conn) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
 	return c.SignWithFlags(key, data, 0)
 }
 
-// SignWithFlags asks the user first, if the mode says so. Privileged
-// requests follow the privileged mode instead.
+// SignWithFlags asks the user first, if the mode says so, or for an added
+// key, if it was added with ssh-add -c. Privileged requests follow the
+// privileged mode instead.
 func (c *conn) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
 	c.Agent.mu.RLock()
 	mode, ask := c.Agent.confirmMode, c.Agent.ask
 	privMode, privOn, privCert := c.Agent.privMode, c.Agent.privOn, c.Agent.privCert
 	c.Agent.mu.RUnlock()
 	r := c.request(data)
+	added, err := c.Agent.signable(key)
+	if err != nil {
+		return nil, err
+	}
+	if added != nil {
+		r.Key = added.info()
+		if added.confirm || needsConfirm(mode, r) {
+			if ask == nil || !c.Agent.approve(ask, r) {
+				return nil, ErrDenied
+			}
+		}
+		return signAdded(added, data, flags)
+	}
 	r.Privileged = r.Sudo || isCert(privCert, key.Marshal()) || isCert(privCert, r.loginKey)
 	if r.Privileged {
 		r.On = privOn != nil && privOn()
@@ -221,20 +238,20 @@ func (c *conn) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.Sign
 		case ask == nil || !c.Agent.approve(ask, r):
 			return nil, ErrDenied
 		}
-		return c.Agent.SignWithFlags(key, data, flags)
+		return c.Agent.signShoossh(key, data, flags)
 	}
 	if mode != "" && mode != ConfirmNone {
 		if needsConfirm(mode, r) {
 			if c.Certificate() == nil {
 				// Nothing to sign with: don't ask for nothing.
-				return c.Agent.SignWithFlags(key, data, flags)
+				return c.Agent.signShoossh(key, data, flags)
 			}
 			if ask == nil || !c.Agent.approve(ask, r) {
 				return nil, ErrDenied
 			}
 		}
 	}
-	return c.Agent.SignWithFlags(key, data, flags)
+	return c.Agent.signShoossh(key, data, flags)
 }
 
 // approve asks one question at a time, so several logins at once queue up

@@ -49,6 +49,7 @@ Below that:
 | **Settings…** | Opens Settings (see below) |
 | **Renew now** | Gets a fresh pass now, rather than waiting. Useful after an administrator changes your roles |
 | **Privileged access** | Only shown if you're allowed privileged access (see below) |
+| **Added keys (2)** | Only shown when you've added other keys with `ssh-add` (see below). Choosing a key removes it from shoossh; **Remove all** removes them all. Your shoossh pass stays |
 | **Open log** | Opens the tray's log, `tray.log`, which says what it did and why |
 | **Quit** | Stops the tray. SSH logins with shoossh stop working until it starts again |
 
@@ -57,9 +58,29 @@ Below that:
 With the icon green, connect as usual:
 
 - **ssh** (OpenSSH): `ssh account@server`. On Windows, open a new terminal window after the tray first starts. On Linux, `SSH_AUTH_SOCK` must point at the shoossh agent (see [Installing the client](client_installation.md#connect-1)).
-- **PuTTY and WinSCP** (Windows): they find shoossh the way they find Pageant, with nothing to set up. Close Pageant if it's running.
+- **PuTTY and WinSCP** (Windows): they find shoossh the way they find Pageant, with nothing to set up. Close Pageant if it's running, and add the keys you kept in it to shoossh instead (below).
 
 The server decides which accounts you may use. If a login is refused, ask the server's administrator, or check the server's shoossh log.
+
+## Your other SSH keys
+
+shoossh can also hold your other SSH keys, such as the one you use for GitHub, so one agent serves everything. Add them with `ssh-add`, as you would to any SSH agent:
+
+```
+ssh-add ~/.ssh/id_ed25519          # add a key
+ssh-add -t 4h ~/.ssh/id_ed25519    # add it for 4 hours only
+ssh-add -c ~/.ssh/id_ed25519       # ask with a pop-up before each use
+ssh-add -l                         # list: your shoossh pass first, then your keys
+ssh-add -d ~/.ssh/id_ed25519       # remove one
+ssh-add -D                         # remove all you added
+```
+
+- **They're kept only in memory.** When you quit the tray or restart, they're gone, and you add them again.
+- **Your shoossh pass is offered first**, then your keys in the order you added them. Servers allow about six tries per login, so keep the number of keys small.
+- **Asking before logins** covers these keys too: the pop-up names the key.
+- `ssh-add -x` locks the agent with a password: until `ssh-add -X` unlocks it, nothing is offered or signed, your shoossh pass included. The tray's menu says when it's locked.
+- PuTTY keys (`.ppk`) need converting first: in PuTTYgen, load the key and choose **Conversions → Export OpenSSH key**.
+- Keys limited to particular servers (`ssh-add -h`) and security-key keys (`-sk`) aren't supported, and `ssh-add` says so.
 
 ## Settings
 

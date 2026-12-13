@@ -202,6 +202,7 @@ func (h *tokenHolder) serveExtensions(ctx context.Context, a *agent.Agent) {
 		h.signOut()
 		return nil, nil
 	})
+	a.AllowWhenLocked(extSignOut) // signing out only takes access away
 	a.HandleExtension(extAccessToken, func(contents []byte) ([]byte, error) {
 		var req accessTokenRequest
 		if err := json.Unmarshal(contents, &req); err != nil {

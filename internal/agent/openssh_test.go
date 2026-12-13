@@ -191,3 +191,99 @@ AllowAgentForwarding yes
 		t.Fatalf("privileged login: asked %+v", asked)
 	}
 }
+
+// TestOpenSSHAdd drives the agent with the real ssh-add: adding keys with
+// a lifetime and with -c, listing, removing, and locking. Skipped without
+// ssh-add and ssh-keygen.
+func TestOpenSSHAdd(t *testing.T) {
+	add, err1 := exec.LookPath("ssh-add")
+	keygen, err2 := exec.LookPath("ssh-keygen")
+	if err1 != nil || err2 != nil {
+		t.Skip("needs ssh-add and ssh-keygen")
+	}
+	dir, err := os.MkdirTemp("", "shoossh-add-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	os.Chmod(dir, 0o700)
+
+	a := shooshAgent(t)
+	a.SetConfirm(ConfirmNone, func(SignRequest) bool { return true })
+	sock := filepath.Join(dir, "agent.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); _ = sshagent.ServeAgent(a.Conn(), c) }()
+		}
+	}()
+
+	// An askpass that answers with the lock passphrase.
+	askpass := filepath.Join(dir, "askpass")
+	if err := os.WriteFile(askpass, []byte("#!/bin/sh\necho lockpass\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command(add, args...)
+		cmd.Env = append(os.Environ(), "SSH_AUTH_SOCK="+sock, "SSH_ASKPASS="+askpass, "SSH_ASKPASS_REQUIRE=force", "DISPLAY=:0")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	for _, typ := range []string{"ed25519", "ecdsa", "rsa"} {
+		k := filepath.Join(dir, "id_"+typ)
+		if out, err := exec.Command(keygen, "-q", "-t", typ, "-N", "", "-C", typ+"-key", "-f", k).CombinedOutput(); err != nil {
+			t.Fatalf("ssh-keygen: %v\n%s", err, out)
+		}
+	}
+	if out, err := run("-t", "1h", filepath.Join(dir, "id_ed25519")); err != nil {
+		t.Fatalf("ssh-add -t: %v\n%s", err, out)
+	}
+	if out, err := run("-c", filepath.Join(dir, "id_ecdsa")); err != nil {
+		t.Fatalf("ssh-add -c: %v\n%s", err, out)
+	}
+	if out, err := run(filepath.Join(dir, "id_rsa")); err != nil {
+		t.Fatalf("ssh-add: %v\n%s", err, out)
+	}
+	out, err := run("-l")
+	if err != nil {
+		t.Fatalf("ssh-add -l: %v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 4 || !strings.Contains(lines[0], "shoossh") || !strings.Contains(lines[1], "ed25519-key") ||
+		!strings.Contains(lines[2], "ecdsa-key") || !strings.Contains(lines[3], "rsa-key") {
+		t.Fatalf("ssh-add -l:\n%s", out)
+	}
+	// ssh-add -T signs with each key, the RSA one with rsa-sha2-*.
+	for _, typ := range []string{"ed25519", "ecdsa", "rsa"} {
+		if out, err := run("-T", filepath.Join(dir, "id_"+typ+".pub")); err != nil {
+			t.Errorf("ssh-add -T %s: %v\n%s", typ, err, out)
+		}
+	}
+	if out, err := run("-d", filepath.Join(dir, "id_rsa")); err != nil {
+		t.Errorf("ssh-add -d: %v\n%s", err, out)
+	}
+	if out, err := run("-x"); err != nil {
+		t.Fatalf("ssh-add -x: %v\n%s", err, out)
+	}
+	if out, _ := run("-l"); strings.Contains(out, "SHA256:") {
+		t.Errorf("a locked agent listed keys:\n%s", out)
+	}
+	if out, err := run("-X"); err != nil {
+		t.Fatalf("ssh-add -X: %v\n%s", err, out)
+	}
+	if out, err := run("-D"); err != nil {
+		t.Errorf("ssh-add -D: %v\n%s", err, out)
+	}
+	out, _ = run("-l")
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "shoossh") {
+		t.Errorf("after ssh-add -D, want only the shoossh certificate:\n%s", out)
+	}
+}

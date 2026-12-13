@@ -16,13 +16,13 @@ import (
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
-// ErrReadOnly is returned for requests that would change the agent's keys.
-// The agent only ever holds the shoossh certificate.
-var ErrReadOnly = errors.New("the shoossh agent is read-only")
+// ErrReadOnly is returned for requests for the agent's private keys.
+var ErrReadOnly = errors.New("the shoossh agent never hands out its keys")
 
-// Agent is an ssh-agent that offers one identity: the current shoossh
-// certificate. The private key is used only through a crypto.Signer, so a
-// TPM-backed key works unchanged and never leaves the agent.
+// Agent is an ssh-agent that offers the current shoossh certificate first,
+// then any keys added with ssh-add (see keys.go). The shoossh private key
+// is used only through a crypto.Signer, so a TPM-backed key works unchanged
+// and never leaves the agent.
 type Agent struct {
 	now func() time.Time
 
@@ -42,6 +42,14 @@ type Agent struct {
 	// privMode and privOn: see SetPrivileged.
 	privMode PrivilegedMode
 	privOn   func() bool
+	// added: keys added with ssh-add, in the order added.
+	added []*addedKey
+	// locked by ssh-add -x, with a salted hash of the passphrase.
+	locked             bool
+	lockSalt, lockHash []byte
+	unlockMu           sync.Mutex
+	whenLocked         map[string]bool
+	keyWatchers        []func(string)
 }
 
 // ExtensionFunc answers an agent protocol extension request. Its reply is
@@ -152,15 +160,19 @@ func (a *Agent) privileged() *ssh.Certificate {
 // List implements agent.Agent. It offers only current certificates; an
 // expired one is withdrawn rather than offered to be refused. The ordinary
 // certificate comes first, so ssh tries the privileged one only when a
-// host refuses the ordinary one.
+// host refuses the ordinary one. Added keys follow. A locked agent lists
+// nothing.
 func (a *Agent) List() ([]*sshagent.Key, error) {
+	if a.Locked() {
+		return nil, nil
+	}
 	var keys []*sshagent.Key
 	for _, cert := range []*ssh.Certificate{a.Certificate(), a.privileged()} {
 		if cert != nil {
 			keys = append(keys, &sshagent.Key{Format: cert.Type(), Blob: cert.Marshal(), Comment: "shoossh " + cert.KeyId})
 		}
 	}
-	return keys, nil
+	return append(keys, a.addedKeys()...), nil
 }
 
 // Sign implements agent.Agent.
@@ -168,9 +180,32 @@ func (a *Agent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
 	return a.SignWithFlags(key, data, 0)
 }
 
-// SignWithFlags implements agent.ExtendedAgent. It signs only for the current
-// certificate or its key.
+// SignWithFlags implements agent.ExtendedAgent. It signs for the current
+// certificate or its key, or for an added key. An added key that must be
+// confirmed is signed with only through Conn, which asks.
 func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
+	if k, err := a.signable(key); k != nil || err != nil {
+		if err != nil {
+			return nil, err
+		}
+		if k.confirm {
+			return nil, ErrDenied
+		}
+		return signAdded(k, data, flags)
+	}
+	return a.signShoossh(key, data, flags)
+}
+
+// signable returns the added key for key, if there is one, or ErrLocked.
+func (a *Agent) signable(key ssh.PublicKey) (*addedKey, error) {
+	if a.Locked() {
+		return nil, ErrLocked
+	}
+	return a.addedKey(key.Marshal()), nil
+}
+
+// signShoossh signs for the current certificate or its key.
+func (a *Agent) signShoossh(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
 	signer, cert := a.identity()
 	if cert == nil {
 		return nil, errors.New("agent: no current shoossh certificate")
@@ -190,26 +225,15 @@ func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.Sig
 // Signers implements agent.Agent. The agent never hands out its key.
 func (a *Agent) Signers() ([]ssh.Signer, error) { return nil, ErrReadOnly }
 
-// Add implements agent.Agent.
-func (a *Agent) Add(sshagent.AddedKey) error { return ErrReadOnly }
-
-// Remove implements agent.Agent.
-func (a *Agent) Remove(ssh.PublicKey) error { return ErrReadOnly }
-
-// RemoveAll implements agent.Agent.
-func (a *Agent) RemoveAll() error { return ErrReadOnly }
-
-// Lock implements agent.Agent.
-func (a *Agent) Lock([]byte) error { return ErrReadOnly }
-
-// Unlock implements agent.Agent.
-func (a *Agent) Unlock([]byte) error { return ErrReadOnly }
-
 // Extension implements agent.ExtendedAgent.
 func (a *Agent) Extension(name string, contents []byte) ([]byte, error) {
 	a.mu.RLock()
 	fn := a.extensions[name]
+	refused := a.locked && !a.whenLocked[name]
 	a.mu.RUnlock()
+	if refused && fn != nil {
+		return nil, ErrLocked
+	}
 	if fn == nil {
 		return nil, sshagent.ErrExtensionUnsupported
 	}

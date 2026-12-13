@@ -85,6 +85,7 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	if err != nil {
 		return err
 	}
+	a.WatchKeys(func(msg string) { logger.Printf("%s", msg) }) // ssh-add's changes
 	if err := secret.HardenProcess(); err != nil {
 		logger.Printf("couldn't protect the agent's memory from other processes: %v", err)
 	}

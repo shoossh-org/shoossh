@@ -32,6 +32,12 @@ func TestConfirmText(t *testing.T) {
 		}
 		return ""
 	}
+	key := &agent.AddedKeyInfo{Comment: "alice@laptop", Type: "ssh-ed25519", Fingerprint: "SHA256:abc"}
+	added := confirmText(agent.SignRequest{User: "git", Login: true, Bound: true, Host: web, Key: key}, names)
+	if !strings.HasPrefix(added, "Log in as git on web1 (SHA256:") ||
+		!strings.Contains(added, "with your key alice@laptop (ssh-ed25519 SHA256:abc)") {
+		t.Errorf("added key:\n%s", added)
+	}
 	local := confirmText(agent.SignRequest{User: "root", Login: true, Bound: true, Host: web}, names)
 	if !strings.HasPrefix(local, "Log in as root on web1 (SHA256:") || strings.Contains(local, "forwarded") {
 		t.Errorf("local:\n%s", local)

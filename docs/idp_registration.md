@@ -19,6 +19,8 @@ In the [Entra admin centre](https://entra.microsoft.com), go to **Identity → A
 
 Choose **Register**.
 
+To show shoossh's icon on Microsoft's sign-in and consent pages, and in My Apps, open **Branding & properties** and upload [`images/shoossh-logo.png`](images/shoossh-logo.png) as the logo. It's 240×240 pixels and 5 KB, within Entra's limits. It's optional: it only changes what people see.
+
 ## 2. Expose the API
 
 Under **Expose an API**:

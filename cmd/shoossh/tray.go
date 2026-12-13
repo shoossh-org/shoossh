@@ -23,6 +23,8 @@ import (
 	"github.com/shoossh-org/shoossh/internal/settings"
 	"github.com/shoossh-org/shoossh/internal/tray"
 	"github.com/spf13/cobra"
+	"golang.org/x/crypto/ssh"
+	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
 const (
@@ -119,6 +121,12 @@ type trayApp struct {
 	// privileged role: privFor switches it on for privDurations[i].
 	priv, privOff *systray.MenuItem
 	privFor       []*systray.MenuItem
+	// keysMenu lists keys added with ssh-add, each a slot that removes it.
+	// Menu items can't be deleted, only hidden, so there's a fixed number;
+	// shownKeys are the keys the visible slots stand for.
+	keysMenu, keysMore, removeAll *systray.MenuItem
+	keySlots                      []*systray.MenuItem
+	shownKeys                     []ssh.PublicKey
 
 	mu          sync.Mutex
 	renewer     *agent.Renewer // set while this process runs the agent
@@ -161,6 +169,20 @@ func (t *trayApp) onReady() {
 		go forwardClicks(t.ctx, item.ClickedCh, privClicked, privDurations[i].d)
 	}
 	go forwardClicks(t.ctx, t.privOff.ClickedCh, privClicked, 0)
+	t.keysMenu = systray.AddMenuItem("Added keys", "Keys added to the agent with ssh-add or Pageant")
+	keyClicked := make(chan int, 1)
+	for i := range maxKeySlots {
+		item := t.keysMenu.AddSubMenuItem("", "")
+		item.Hide()
+		t.keySlots = append(t.keySlots, item)
+		go forwardClicks(t.ctx, item.ClickedCh, keyClicked, i)
+	}
+	t.keysMore = t.keysMenu.AddSubMenuItem("", "")
+	t.keysMore.Disable()
+	t.keysMore.Hide()
+	t.removeAll = t.keysMenu.AddSubMenuItem("Remove all", "Remove every added key; the shoossh certificate stays")
+	go forwardClicks(t.ctx, t.removeAll.ClickedCh, keyClicked, -1)
+	t.keysMenu.Hide()
 	systray.AddSeparator()
 	openLog := systray.AddMenuItem("Open log", "Open tray.log")
 	quit := systray.AddMenuItem("Quit", "Stop the tray and its agent")
@@ -200,6 +222,8 @@ func (t *trayApp) onReady() {
 				} else {
 					t.logger.Printf("privileged access asked for until %s", tray.Clock(until))
 				}
+			case i := <-keyClicked:
+				t.removeKey(i)
 			case <-t.renew.ClickedCh:
 				t.mu.Lock()
 				if t.renewer != nil {
@@ -354,6 +378,9 @@ func (t *trayApp) refresh() {
 	} else {
 		t.privLine.Hide()
 	}
+	if note == "" && inProcess && t.locked() {
+		note = "Agent locked: ssh-add -X unlocks it"
+	}
 	if note != "" {
 		t.note.SetTitle(note)
 		t.note.Show()
@@ -398,11 +425,89 @@ func (t *trayApp) refresh() {
 	} else {
 		t.priv.Hide()
 	}
+	t.showKeys(running)
 	if inProcess && v.Kind != tray.KindStopped && !v.SignInNeeded {
 		t.renew.Show()
 		t.renew.Enable()
 	} else {
 		t.renew.Hide() // another process's agent renews by itself; or it can't help
+	}
+}
+
+// maxKeySlots is how many added keys the tray's menu lists.
+const maxKeySlots = 12
+
+// locked reports whether this process's agent is locked (ssh-add -x).
+func (t *trayApp) locked() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.renewer != nil && t.renewer.Agent != nil && t.renewer.Agent.Locked()
+}
+
+// showKeys lists the agent's added keys in the Added keys menu, which is
+// hidden while there are none.
+func (t *trayApp) showKeys(running bool) {
+	var added []tray.AddedKey
+	if running {
+		if keys, err := t.agentKeys(); err == nil {
+			added = tray.AddedKeys(keys)
+		}
+	}
+	t.shownKeys = t.shownKeys[:0]
+	if len(added) == 0 {
+		t.keysMenu.Hide()
+		return
+	}
+	t.keysMenu.SetTitle(fmt.Sprintf("Added keys (%d)", len(added)))
+	for i, item := range t.keySlots {
+		if i < len(added) {
+			item.SetTitle(added[i].Title)
+			item.SetTooltip(added[i].Tooltip)
+			item.Show()
+			t.shownKeys = append(t.shownKeys, added[i].Key)
+		} else {
+			item.Hide()
+		}
+	}
+	if more := len(added) - len(t.keySlots); more > 0 {
+		t.keysMore.SetTitle(fmt.Sprintf("and %d more: ssh-add -l lists them", more))
+		t.keysMore.Show()
+	} else {
+		t.keysMore.Hide()
+	}
+	t.keysMenu.Show()
+}
+
+// agentKeys lists the keys the agent offers.
+func (t *trayApp) agentKeys() ([]*sshagent.Key, error) {
+	conn, err := agent.Dial(t.agentAddress())
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return sshagent.NewClient(conn).List()
+}
+
+// removeKey removes the key in slot i from the agent, or all added keys
+// for -1.
+func (t *trayApp) removeKey(i int) {
+	if i >= len(t.shownKeys) {
+		return // the menu changed under the click
+	}
+	conn, err := agent.Dial(t.agentAddress())
+	if err != nil {
+		t.logger.Printf("remove key: %v", err)
+		return
+	}
+	defer conn.Close()
+	c := sshagent.NewClient(conn)
+	if i < 0 {
+		err = c.RemoveAll()
+	} else {
+		err = c.Remove(t.shownKeys[i])
+	}
+	if err != nil {
+		t.logger.Printf("remove key: %v", err)
 	}
 }
 
