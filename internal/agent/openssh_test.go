@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
@@ -154,8 +155,8 @@ AllowAgentForwarding yes
 	// On the server, ssh again with the forwarded agent.
 	run(sshPath+" "+opts+" 127.0.0.1 true", true)
 	mu.Lock()
-	defer mu.Unlock()
 	if len(asked) != 2 {
+		mu.Unlock()
 		t.Fatalf("forwarded: asked %d times, want 2 (the first hop, then the forwarded one)", len(asked))
 	}
 	if asked[0].Forwarded {
@@ -163,5 +164,30 @@ AllowAgentForwarding yes
 	}
 	if r := asked[1]; !r.Forwarded || r.Via == nil || r.Host == nil {
 		t.Errorf("the second hop wasn't seen as forwarded: %+v", r)
+	}
+	mu.Unlock()
+
+	// A host that requires privilege: it accepts only certificates listing
+	// shoossh-privileged. ssh must go on from the ordinary certificate to
+	// the privileged one, and the agent must see a privileged request.
+	priv, err := sshcert.New(key, sshcert.Options{AccessToken: "tok", KeyID: "user@example.com",
+		ValidBefore: time.Now().Add(time.Hour), Privileged: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetPrivilegedCertificate(priv); err != nil {
+		t.Fatal(err)
+	}
+	a.SetConfirm(ConfirmNone, a.ask)
+	a.SetPrivileged(PrivilegedAsk, func() bool { return false })
+	write("principals", sshcert.PrivilegedPrincipal+"\n")
+	mu.Lock()
+	asked = nil
+	mu.Unlock()
+	run("true", false)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 1 || !asked[0].Privileged || !asked[0].Login {
+		t.Fatalf("privileged login: asked %+v", asked)
 	}
 }

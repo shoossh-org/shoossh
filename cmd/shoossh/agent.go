@@ -18,6 +18,7 @@ import (
 	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"github.com/shoossh-org/shoossh/internal/tray"
 	"github.com/spf13/cobra"
+	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
@@ -91,10 +92,10 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	if err != nil {
 		return err
 	}
-	keepConfirmMode(ctx, g, a, floor, logger) // before listening
+	priv := &privilege{}
+	keepConfirmMode(ctx, g, a, floor, priv, logger) // before listening
 	holder := &tokenHolder{g: g}
 	holder.serveExtensions(ctx, a)
-	priv := &privilege{}
 	address := o.address
 	if address == "" {
 		address = agent.DefaultAddress(g.dir)
@@ -207,9 +208,10 @@ func logStatus(logger *log.Logger, s agent.Status, last agent.State) {
 // refresh token it holds in memory. A new sign-in is handed over through
 // extRefreshToken and used at once.
 //
-// While privileged access is switched on, and the token holds role, the
-// certificate also lists the privileged principal and expires when
-// privileged access ends, so it can't outlast it even if renewal stalls.
+// When the token holds role, it also issues a privileged certificate,
+// which lists the privileged principal too. Hosts that require privilege
+// accept only that one, and the agent signs with it only as the
+// privileged_requests setting says.
 func issuer(h *tokenHolder, p *privilege, role string, logger *log.Logger) func(context.Context) (*agent.Issued, error) {
 	return func(ctx context.Context) (*agent.Issued, error) {
 		tok, s, key, err := h.accessToken(ctx, nil, false)
@@ -228,17 +230,18 @@ func issuer(h *tokenHolder, p *privilege, role string, logger *log.Logger) func(
 			p.set(time.Time{})
 			until = time.Time{}
 		}
-		if !until.IsZero() {
-			opts.Privileged = true
-			if until.Before(opts.ValidBefore) {
-				opts.ValidBefore = until
-			}
-		}
 		cert, err := sshcert.New(key, opts)
 		if err != nil {
 			return nil, err
 		}
-		return &agent.Issued{Key: key, Cert: cert, Identity: certKeyID(s), Expires: tok.ExpiresAt,
+		var privCert *ssh.Certificate
+		if holdsRole(roles, role) {
+			opts.Privileged = true
+			if privCert, err = sshcert.New(key, opts); err != nil {
+				return nil, err
+			}
+		}
+		return &agent.Issued{Key: key, Cert: cert, PrivCert: privCert, Identity: certKeyID(s), Expires: tok.ExpiresAt,
 			Roles: roles, PrivilegedUntil: until}, nil
 	}
 }

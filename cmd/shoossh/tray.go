@@ -149,7 +149,7 @@ func (t *trayApp) onReady() {
 	t.signOut = systray.AddMenuItem("Sign out", "Forget the sign-in: SSH logins need a new sign-in")
 	t.settingsItem = systray.AddMenuItem("Settings…", "Tenant, app and API scope")
 	t.renew = systray.AddMenuItem("Renew now", "Get a new certificate now")
-	t.priv = systray.AddMenuItem("Privileged access", "Let SSH logins use privileged accounts, such as root, for a while")
+	t.priv = systray.AddMenuItem("Privileged access", "Allow privileged requests, such as root logins and sudo, without a pop-up, for a while")
 	for _, d := range privDurations {
 		t.privFor = append(t.privFor, t.priv.AddSubMenuItem("For "+d.label, "Switch privileged access on for "+d.label))
 	}
@@ -388,7 +388,7 @@ func (t *trayApp) refresh() {
 	} else {
 		t.signOut.Hide()
 	}
-	if pm := privilegedMenu(st, running, privilegedRole(), time.Now()); pm.show {
+	if pm := privilegedMenu(st, running, privilegedRole(), time.Now()); pm.show && !t.privilegedRefused() {
 		t.priv.Show()
 		if pm.on {
 			t.privOff.Show()
@@ -435,6 +435,13 @@ func forwardClicks[T any](ctx context.Context, in <-chan struct{}, out chan<- T,
 }
 
 type privMenu struct{ show, on bool }
+
+// privilegedRefused reports whether the privileged_requests setting refuses
+// privileged requests, so switching privileged access on would do nothing.
+func (t *trayApp) privilegedRefused() bool {
+	r, _ := settings.Load(t.g.dir)
+	return r.PrivilegedRequests == settings.PrivilegedDeny
+}
 
 // privilegedMenu decides the Privileged access item: shown only while the
 // agent runs with a certificate whose token holds the privileged role.

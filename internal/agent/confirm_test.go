@@ -214,7 +214,7 @@ func TestLoginUser(t *testing.T) {
 		"publickey":          base("publickey"),
 		"OpenSSH host-bound": base("publickey-hostbound-v00@openssh.com", []byte("hostkey")),
 	} {
-		if u, ok := loginUser(data); !ok || u != "root" {
+		if u, _, ok := loginUser(data); !ok || u != "root" {
 			t.Errorf("%s: %q, %v", name, u, ok)
 		}
 	}
@@ -222,7 +222,7 @@ func TestLoginUser(t *testing.T) {
 		"password":    base("password"),
 		"not a login": []byte("hello"),
 	} {
-		if _, ok := loginUser(data); ok {
+		if _, _, ok := loginUser(data); ok {
 			t.Errorf("%s read as a login", name)
 		}
 	}

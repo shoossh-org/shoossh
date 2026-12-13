@@ -26,15 +26,22 @@ var ErrReadOnly = errors.New("the shoossh agent is read-only")
 type Agent struct {
 	now func() time.Time
 
-	mu         sync.RWMutex
-	signer     ssh.Signer
-	cert       *ssh.Certificate
+	mu     sync.RWMutex
+	signer ssh.Signer
+	cert   *ssh.Certificate
+	// privCert, if set, also lists the privileged principal. It's offered
+	// second, so hosts use it only when they require it, and signing with
+	// it is a privileged request: see SetPrivileged.
+	privCert   *ssh.Certificate
 	extensions map[string]ExtensionFunc
 	// confirmMode and ask: see SetConfirm. askMu keeps to one question at
 	// a time.
 	confirmMode ConfirmMode
 	ask         ConfirmFunc
 	askMu       sync.Mutex
+	// privMode and privOn: see SetPrivileged.
+	privMode PrivilegedMode
+	privOn   func() bool
 }
 
 // ExtensionFunc answers an agent protocol extension request. Its reply is
@@ -77,11 +84,23 @@ func (a *Agent) SetCertificate(cert *ssh.Certificate) error {
 	return nil
 }
 
-// ClearCertificate stops offering the certificate, such as on signing out.
+// SetPrivilegedCertificate sets the privileged certificate, offered after
+// the ordinary one, or removes it with nil. It must be for the agent's key.
+func (a *Agent) SetPrivilegedCertificate(cert *ssh.Certificate) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if cert != nil && !bytes.Equal(cert.Key.Marshal(), a.signer.PublicKey().Marshal()) {
+		return errors.New("agent: certificate is for a different key")
+	}
+	a.privCert = cert
+	return nil
+}
+
+// ClearCertificate stops offering the certificates, such as on signing out.
 func (a *Agent) ClearCertificate() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.cert = nil
+	a.cert, a.privCert = nil, nil
 }
 
 // SetIdentity replaces both the key and the certificate, for when signing in
@@ -97,7 +116,7 @@ func (a *Agent) SetIdentity(key crypto.Signer, cert *ssh.Certificate) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.signer, a.cert = signer, cert
+	a.signer, a.cert, a.privCert = signer, cert, nil
 	return nil
 }
 
@@ -119,18 +138,29 @@ func (a *Agent) Certificate() *ssh.Certificate {
 	return cert
 }
 
-// List implements agent.Agent. It offers only a current certificate; an
-// expired one is withdrawn rather than offered to be refused.
-func (a *Agent) List() ([]*sshagent.Key, error) {
-	cert := a.Certificate()
-	if cert == nil {
-		return nil, nil
+// privileged returns the current privileged certificate, if there is one,
+// it hasn't expired and privileged requests aren't denied.
+func (a *Agent) privileged() *ssh.Certificate {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.privCert == nil || a.privMode == PrivilegedDeny || a.now().Unix() >= int64(a.privCert.ValidBefore) {
+		return nil
 	}
-	return []*sshagent.Key{{
-		Format:  cert.Type(),
-		Blob:    cert.Marshal(),
-		Comment: "shoossh " + cert.KeyId,
-	}}, nil
+	return a.privCert
+}
+
+// List implements agent.Agent. It offers only current certificates; an
+// expired one is withdrawn rather than offered to be refused. The ordinary
+// certificate comes first, so ssh tries the privileged one only when a
+// host refuses the ordinary one.
+func (a *Agent) List() ([]*sshagent.Key, error) {
+	var keys []*sshagent.Key
+	for _, cert := range []*ssh.Certificate{a.Certificate(), a.privileged()} {
+		if cert != nil {
+			keys = append(keys, &sshagent.Key{Format: cert.Type(), Blob: cert.Marshal(), Comment: "shoossh " + cert.KeyId})
+		}
+	}
+	return keys, nil
 }
 
 // Sign implements agent.Agent.
@@ -146,7 +176,9 @@ func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.Sig
 		return nil, errors.New("agent: no current shoossh certificate")
 	}
 	blob := key.Marshal()
-	if !bytes.Equal(blob, cert.Marshal()) && !bytes.Equal(blob, signer.PublicKey().Marshal()) {
+	priv := a.privileged()
+	if !bytes.Equal(blob, cert.Marshal()) && !bytes.Equal(blob, signer.PublicKey().Marshal()) &&
+		(priv == nil || !bytes.Equal(blob, priv.Marshal())) {
 		return nil, errors.New("agent: unknown key")
 	}
 	if flags&(sshagent.SignatureFlagRsaSha256|sshagent.SignatureFlagRsaSha512) != 0 {

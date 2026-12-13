@@ -1,0 +1,32 @@
+#!/bin/sh
+# shoossh-sudo: let sudo accept a shoossh pass instead of a password.
+#
+# Adds one line to /etc/pam.d/sudo, before the password check:
+#
+#   auth sufficient pam_exec.so quiet seteuid stdout /usr/bin/shoossh pam-sudo # shoossh-sudo
+#
+# "sufficient" means: if shoossh approves, sudo needs no password; if it
+# doesn't, for any reason, PAM goes on to the password as before. So this
+# can't lock anyone out of sudo.
+set -e
+
+pam=/etc/pam.d/sudo
+mark='# shoossh-sudo'
+line="auth sufficient pam_exec.so quiet seteuid stdout /usr/bin/shoossh pam-sudo $mark"
+
+if [ "$1" = configure ] && [ -f "$pam" ] && ! grep -qF "$mark" "$pam"; then
+	tmp=$(mktemp "$pam.shoossh.XXXXXX")
+	# Before the first auth line or include, so it's tried before the
+	# password; at the end if there's none.
+	awk -v line="$line" '
+		!done && /^[ \t]*(@include[ \t]+common-auth|auth[ \t])/ { print line; done = 1 }
+		{ print }
+		END { if (!done) print line }
+	' "$pam" > "$tmp"
+	chmod --reference="$pam" "$tmp"
+	chown --reference="$pam" "$tmp"
+	mv "$tmp" "$pam"
+	echo "shoossh-sudo: sudo now accepts a shoossh pass, with privileged access switched on, instead of a password." >&2
+fi
+
+exit 0

@@ -70,7 +70,7 @@ func newRootCmd() *cobra.Command {
 			g.dir = moveLegacyDir(g.dir, cmd.ErrOrStderr())
 		}
 	}
-	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newAgentCmd(g), newStatusCmd(g), newPrivilegedCmd(g), newLogoutCmd(g), newTrayCmd(g), newVerifyCmd())
+	root.AddCommand(newLoginCmd(g), newTokenCmd(g), newSSHCertCmd(g), newAgentCmd(g), newStatusCmd(g), newPrivilegedCmd(g), newLogoutCmd(g), newTrayCmd(g), newVerifyCmd(), newPAMSudoCmd())
 	return root
 }
 

@@ -83,8 +83,8 @@ type Result struct {
 	Note string
 	// Privileged says why the account counts as privileged, or "".
 	Privileged string
-	// Elevated: the certificate lists the host's privileged_principal,
-	// as it does while the user has switched on privileged access.
+	// Elevated: the certificate lists the host's privileged_principal: it's
+	// the privileged certificate.
 	Elevated bool
 	// Roles are the token's app roles.
 	Roles []string

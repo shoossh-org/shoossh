@@ -2,6 +2,7 @@
 # Build the shoossh Debian packages:
 #   shoossh            the shoossh program, /usr/bin/shoossh (one per architecture)
 #   shoossh-verifier   sets up an SSH host to accept shoossh logins (architecture all)
+#   shoossh-sudo       lets sudo accept a shoossh pass instead of a password (all)
 #   shoossh-sshd-test  a second, shoossh-only sshd on port 2222, for testing (all)
 #
 # Usage: packaging/debian/build.sh [architecture...]   (default: this machine's)
@@ -136,6 +137,42 @@ Description: SSH host setup for shoossh token logins
 EOF
 dpkg-deb --root-owner-group -Zxz --build "$root" "$dist/shoossh-verifier_${VERSION}_all.deb" >/dev/null
 echo "$dist/shoossh-verifier_${VERSION}_all.deb"
+
+# shoossh-sudo: sudo accepts a shoossh pass, with privileged access switched
+# on, instead of a password.
+root=$work/shoossh-sudo
+install -d -m 755 "$root/DEBIAN"
+docs shoossh-sudo "$root"
+for f in postinst prerm; do
+	install -m 755 "$here/sudo/$f" "$root/DEBIAN/$f"
+done
+size=$(du -sk --exclude=DEBIAN "$root" | cut -f1)
+cat > "$root/DEBIAN/control" <<EOF
+Package: shoossh-sudo
+Version: $VERSION
+Architecture: all
+Maintainer: $maintainer
+Installed-Size: $size
+Depends: shoossh-verifier (= $VERSION), sudo, libpam-modules
+Section: admin
+Priority: optional
+Homepage: https://github.com/shoossh-org/shoossh
+Description: sudo without a password, using a shoossh pass
+ Lets sudo accept a shoossh pass instead of the account's password. When
+ someone runs sudo, shoossh asks their SSH agent (forwarded with ssh -A,
+ or local) for its shoossh certificate and checks it as it checks an SSH
+ login to the same account. It must also list the privileged principal,
+ meaning privileged access is switched on in the tray, and its Entra token
+ must hold the privileged role (SSH.Privileged unless the host sets
+ privileged_role). The agent then signs a fresh challenge, and can ask the
+ person with a pop-up first.
+ .
+ It adds one line to /etc/pam.d/sudo, marked "sufficient": when shoossh
+ can't approve, sudo asks for the password as before. Who may use sudo
+ still comes from sudoers.
+EOF
+dpkg-deb --root-owner-group -Zxz --build "$root" "$dist/shoossh-sudo_${VERSION}_all.deb" >/dev/null
+echo "$dist/shoossh-sudo_${VERSION}_all.deb"
 
 # shoossh-sshd-test: a second, shoossh-only sshd on port 2222, for testing
 # without risking the main sshd.

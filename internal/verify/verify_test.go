@@ -662,7 +662,7 @@ func TestPrivilegedPrincipal(t *testing.T) {
 	c := f.v1Claims()
 
 	f.v.Account = &Account{Name: "root", UID: 0}
-	if _, err := f.check("root", c); err == nil || !strings.Contains(err.Error(), "hasn't switched on privileged access") {
+	if _, err := f.check("root", c); !errors.Is(err, ErrPrivilegedCertificate) {
 		t.Errorf("root without privileged access: %v", err)
 	}
 	res, err := f.checkElevated("root", c)
@@ -687,7 +687,7 @@ func TestPrivilegedPrincipal(t *testing.T) {
 		t.Errorf("elevated without the role: %v", err)
 	}
 	c2["roles"] = []string{"SSH.Privileged"}
-	if _, err := f2.check("root", c2); err == nil || !strings.Contains(err.Error(), "privileged access") {
+	if _, err := f2.check("root", c2); !errors.Is(err, ErrPrivilegedCertificate) {
 		t.Errorf("the role without elevating: %v", err)
 	}
 	if _, err := f2.checkElevated("root", c2); err != nil {

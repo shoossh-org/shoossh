@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
+	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
@@ -43,6 +45,46 @@ func ParseConfirmMode(s string) (ConfirmMode, error) {
 	return "", fmt.Errorf("%q: confirming logins is all, forwarded-or-unspecified, forwarded or none", s)
 }
 
+// PrivilegedMode says what to do with privileged requests: signing with
+// the privileged certificate, which a host accepts only when it requires
+// privilege, or answering a host's sudo challenge.
+type PrivilegedMode string
+
+const (
+	// PrivilegedAsk asks about every privileged request.
+	PrivilegedAsk PrivilegedMode = "ask"
+	// PrivilegedAskWhenOff asks only while privileged access isn't
+	// switched on.
+	PrivilegedAskWhenOff PrivilegedMode = "ask-when-off"
+	// PrivilegedDeny refuses them, and doesn't offer the privileged
+	// certificate at all.
+	PrivilegedDeny PrivilegedMode = "deny"
+)
+
+// DefaultPrivilegedMode applies when the privileged_requests setting isn't
+// set.
+const DefaultPrivilegedMode = PrivilegedAskWhenOff
+
+// ParsePrivilegedMode parses a value; "" gives the default.
+func ParsePrivilegedMode(s string) (PrivilegedMode, error) {
+	switch m := PrivilegedMode(strings.ToLower(strings.TrimSpace(s))); m {
+	case "":
+		return DefaultPrivilegedMode, nil
+	case PrivilegedAsk, PrivilegedAskWhenOff, PrivilegedDeny:
+		return m, nil
+	}
+	return "", fmt.Errorf("%q: privileged requests are ask, ask-when-off or deny", s)
+}
+
+// SetPrivileged sets what to do with privileged requests, and on, which
+// reports whether privileged access is switched on now. Until it's called,
+// every privileged request is asked about.
+func (a *Agent) SetPrivileged(mode PrivilegedMode, on func() bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.privMode, a.privOn = mode, on
+}
+
 // SignRequest describes a request to sign, for the user to approve.
 type SignRequest struct {
 	// User is the account the login is for, if the data is an SSH login.
@@ -50,6 +92,14 @@ type SignRequest struct {
 	// Login is false when the data isn't an SSH login request, such as a
 	// request to sign a file.
 	Login bool
+	// Sudo: the data is a host's sudo challenge, for User on SudoHost, as
+	// the host names itself.
+	Sudo     bool
+	SudoHost string
+	// Privileged: a host requires privilege for this, as it accepted only
+	// the privileged certificate, or it's a sudo challenge. On: privileged
+	// access was switched on.
+	Privileged, On bool
 	// Forwarded: the client said it is forwarding this request from a
 	// server. Bound: the client said anything at all; when false, whether
 	// it's forwarded is unknown.
@@ -57,6 +107,8 @@ type SignRequest struct {
 	// Host is the host key of the server being logged in to, and Via that
 	// of the server a forwarded request comes from; nil if not known.
 	Host, Via ssh.PublicKey
+	// loginKey is the key or certificate a login request is signed for.
+	loginKey []byte
 }
 
 // ConfirmFunc asks the user whether to sign. It must return false if it
@@ -148,13 +200,30 @@ func (c *conn) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
 	return c.SignWithFlags(key, data, 0)
 }
 
-// SignWithFlags asks the user first, if the mode says so.
+// SignWithFlags asks the user first, if the mode says so. Privileged
+// requests follow the privileged mode instead.
 func (c *conn) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
 	c.Agent.mu.RLock()
 	mode, ask := c.Agent.confirmMode, c.Agent.ask
+	privMode, privOn, privCert := c.Agent.privMode, c.Agent.privOn, c.Agent.privCert
 	c.Agent.mu.RUnlock()
+	r := c.request(data)
+	r.Privileged = r.Sudo || isCert(privCert, key.Marshal()) || isCert(privCert, r.loginKey)
+	if r.Privileged {
+		r.On = privOn != nil && privOn()
+		switch {
+		case privMode == PrivilegedDeny:
+			return nil, ErrDenied
+		case privMode == PrivilegedAskWhenOff && r.On:
+			// switched on: no need to ask
+		case c.Certificate() == nil:
+			// nothing to sign with: don't ask for nothing
+		case ask == nil || !c.Agent.approve(ask, r):
+			return nil, ErrDenied
+		}
+		return c.Agent.SignWithFlags(key, data, flags)
+	}
 	if mode != "" && mode != ConfirmNone {
-		r := c.request(data)
 		if needsConfirm(mode, r) {
 			if c.Certificate() == nil {
 				// Nothing to sign with: don't ask for nothing.
@@ -176,10 +245,18 @@ func (a *Agent) approve(ask ConfirmFunc, r SignRequest) bool {
 	return ask(r)
 }
 
+// isCert reports whether blob is cert.
+func isCert(cert *ssh.Certificate, blob []byte) bool {
+	return cert != nil && len(blob) > 0 && bytes.Equal(cert.Marshal(), blob)
+}
+
 // request describes data for the user, from what this connection was told.
 func (c *conn) request(data []byte) SignRequest {
 	var r SignRequest
-	r.User, r.Login = loginUser(data)
+	r.User, r.loginKey, r.Login = loginUser(data)
+	if c, ok := sshcert.ParseSudoChallenge(data); ok {
+		r.Sudo, r.User, r.SudoHost = true, c.User, c.Host
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	r.Bound = len(c.binds) > 0
@@ -201,7 +278,7 @@ func (c *conn) request(data []byte) SignRequest {
 // (RFC 4252 section 7), the data ssh asks an agent to sign. OpenSSH 8.9 and
 // later use publickey-hostbound-v00@openssh.com, which adds the server's
 // host key at the end.
-func loginUser(data []byte) (user string, ok bool) {
+func loginUser(data []byte) (user string, key []byte, ok bool) {
 	var req struct {
 		SessionID []byte
 		Type      byte
@@ -214,13 +291,13 @@ func loginUser(data []byte) (user string, ok bool) {
 		Rest      []byte `ssh:"rest"`
 	}
 	if err := ssh.Unmarshal(data, &req); err != nil || req.Type != 50 || !req.HasSig {
-		return "", false
+		return "", nil, false
 	}
 	switch req.Method {
 	case "publickey":
 	case "publickey-hostbound-v00@openssh.com":
 	default:
-		return "", false
+		return "", nil, false
 	}
-	return req.User, true
+	return req.User, req.PubKey, true
 }

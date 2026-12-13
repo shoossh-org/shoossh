@@ -77,28 +77,16 @@ With --check-config, it only reads the configuration and reports any error.`,
 				return errors.New("denied")
 			}
 
-			v := verify.New(cfg)
-			// The account's grants and details, read only once the token
-			// has passed: these run sudo and the root helper, and NSS
-			// lookups, which a stranger's certificate shouldn't trigger.
-			v.Lookup = func(ctx context.Context, user string) ([]verify.UserRule, *verify.Account) {
-				rules, notes := userRules(ctx, cfg, user)
-				var account *verify.Account
-				if cfg.NeedsAccount() {
-					var err error
-					if account, err = lookupAccount(cfg, user); err != nil {
-						notes = append(notes, "account lookup: "+err.Error())
-					}
-				}
-				for _, n := range notes {
-					logger.Printf("%s %s", who, n)
-				}
-				return rules, account
-			}
+			v := newVerifier(cfg, logger, who)
 			res, err := v.Check(cmd.Context(), user, keyType, keyB64)
 			switch {
 			case errors.Is(err, verify.ErrNotShoossh):
 				return nil // not ours: let sshd try its other key sources
+			case errors.Is(err, verify.ErrPrivilegedCertificate):
+				// Not a refusal of the person: ssh goes on to the
+				// privileged certificate, if the agent offers it.
+				logger.Printf("NOTE %s: %v; ssh tries the privileged certificate next, if shoossh offers it", who, err)
+				return errors.New("denied")
 			case err != nil:
 				logger.Printf("DENY %s: %v", who, err)
 				return errors.New("denied")
@@ -126,6 +114,29 @@ With --check-config, it only reads the configuration and reports any error.`,
 	return cmd
 }
 
+// newVerifier returns a verifier that looks up the account's grants and
+// details only once the token has passed: these run sudo and the root
+// helper, and NSS lookups, which a stranger's certificate shouldn't
+// trigger. Notes go to logger, after who.
+func newVerifier(cfg *verify.Config, logger *log.Logger, who string) *verify.Verifier {
+	v := verify.New(cfg)
+	v.Lookup = func(ctx context.Context, user string) ([]verify.UserRule, *verify.Account) {
+		rules, notes := userRules(ctx, cfg, user)
+		var account *verify.Account
+		if cfg.NeedsAccount() {
+			var err error
+			if account, err = lookupAccount(cfg, user); err != nil {
+				notes = append(notes, "account lookup: "+err.Error())
+			}
+		}
+		for _, n := range notes {
+			logger.Printf("%s %s", who, n)
+		}
+		return rules, account
+	}
+	return v
+}
+
 func printConfigSummary(out io.Writer, path string, c *verify.Config) {
 	fmt.Fprintf(out, "%s is valid.\n", path)
 	fmt.Fprintf(out, "  tenant:     %s\n", c.Tenant)
@@ -143,7 +154,7 @@ func printConfigSummary(out io.Writer, path string, c *verify.Config) {
 	for _, r := range c.Allow {
 		extra := ""
 		if r.Options.PrivilegeRequired {
-			extra = ", only with privileged access switched on"
+			extra = ", only with the privileged certificate"
 		}
 		fmt.Fprintf(out, "  allow:      %s (%s) as %s%s\n", r.Identity, r.UPN, r.Principal, extra)
 	}
@@ -167,7 +178,7 @@ func printConfigSummary(out io.Writer, path string, c *verify.Config) {
 			needs = append(needs, "the role "+strings.Join(c.PrivilegedRoles, " or "))
 		}
 		if c.PrivilegedPrincipal != "" {
-			needs = append(needs, "privileged access switched on (principal "+c.PrivilegedPrincipal+")")
+			needs = append(needs, "the privileged certificate (principal "+c.PrivilegedPrincipal+")")
 		}
 		fmt.Fprintf(out, "  privileged: need %s; privileged means uid 0, uid below %d, groups %s",
 			strings.Join(needs, " and "), uidMin, strings.Join(groups, " "))

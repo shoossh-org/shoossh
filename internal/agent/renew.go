@@ -29,9 +29,11 @@ type Issued struct {
 	Expires time.Time
 	// Roles are the access token's app roles, for the status.
 	Roles []string
-	// PrivilegedUntil is set when the certificate lists the privileged
-	// principal: it expires then, and the agent renews at that time to go
-	// back to an ordinary certificate.
+	// PrivCert, if set, also lists the privileged principal: it's offered
+	// after Cert, for hosts that require privilege.
+	PrivCert *ssh.Certificate
+	// PrivilegedUntil is set while privileged access is switched on; the
+	// status is updated when it ends.
 	PrivilegedUntil time.Time
 }
 
@@ -162,6 +164,9 @@ func (r *Renewer) Step(ctx context.Context) time.Time {
 		} else {
 			setErr = r.Agent.SetCertificate(issued.Cert)
 		}
+		if setErr == nil {
+			setErr = r.Agent.SetPrivilegedCertificate(issued.PrivCert)
+		}
 		if setErr != nil {
 			r.retry(now, setErr)
 			break
@@ -169,7 +174,7 @@ func (r *Renewer) Step(ctx context.Context) time.Time {
 		r.backoff = 0
 		r.next = renewAt(now, issued.Expires, r.margin())
 		if u := issued.PrivilegedUntil; !u.IsZero() && u.Before(r.next) {
-			r.next = u // back to an ordinary certificate then
+			r.next = u // to show it has ended
 		}
 		r.status = Status{
 			State:           StateOK,

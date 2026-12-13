@@ -21,21 +21,32 @@ import (
 // as a refusal.
 const confirmTimeout = 30 * time.Second
 
-const confirmTitle = "shoossh: allow this SSH login?"
+const confirmTitle = "shoossh: allow this?"
 
 // confirmRecheck is how often the agent re-reads the confirm_logins
 // setting, so a change in Settings or in policy applies without a restart.
 const confirmRecheck = 5 * time.Second
 
 // keepConfirmMode sets the agent's confirm mode to the stricter of floor
-// (--confirm) and the confirm_logins setting, before returning, so it
-// applies from the first request; then keeps it up to date until ctx is
-// done.
-func keepConfirmMode(ctx context.Context, g *globalFlags, a *agent.Agent, floor agent.ConfirmMode, logger *log.Logger) {
+// (--confirm) and the confirm_logins setting, and its privileged mode to
+// the privileged_requests setting, with priv as the switch. It does so
+// before returning, so they apply from the first request; then keeps them
+// up to date until ctx is done.
+func keepConfirmMode(ctx context.Context, g *globalFlags, a *agent.Agent, floor agent.ConfirmMode, priv *privilege, logger *log.Logger) {
 	ask := confirmer(logger)
 	var current agent.ConfirmMode
+	var currentPriv agent.PrivilegedMode
+	on := func() bool { return !priv.active(time.Now()).IsZero() }
 	apply := func() {
 		r, _ := settings.Load(g.dir) // invalid values are dropped, with warnings logged elsewhere
+		pm, _ := agent.ParsePrivilegedMode(r.PrivilegedRequests)
+		if pm != currentPriv {
+			a.SetPrivileged(pm, on)
+			if currentPriv != "" || pm != agent.DefaultPrivilegedMode {
+				logger.Printf("privileged requests: %s", describePrivileged(pm))
+			}
+			currentPriv = pm
+		}
 		set, _ := agent.ParseConfirmMode(r.ConfirmLogins)
 		if r.ConfirmLogins == "" {
 			set = agent.DefaultConfirmMode
@@ -72,6 +83,16 @@ func stricter(a, b agent.ConfirmMode) agent.ConfirmMode {
 	return a
 }
 
+func describePrivileged(m agent.PrivilegedMode) string {
+	switch m {
+	case agent.PrivilegedAsk:
+		return "always asked about"
+	case agent.PrivilegedDeny:
+		return "refused"
+	}
+	return "asked about unless privileged access is switched on"
+}
+
 func describeConfirm(m agent.ConfirmMode) string {
 	switch m {
 	case agent.ConfirmAll:
@@ -91,7 +112,10 @@ func confirmer(logger *log.Logger) agent.ConfirmFunc {
 		text := confirmText(r, knownHostNames)
 		ok, err := askUser(confirmTitle, text, confirmTimeout)
 		what := "a signature"
-		if r.Login {
+		switch {
+		case r.Sudo:
+			what = "sudo as " + r.User + " on " + r.SudoHost
+		case r.Login:
 			what = "a login as " + r.User
 		}
 		switch {
@@ -120,14 +144,24 @@ func confirmText(r agent.SignRequest, names func(ssh.PublicKey) string) string {
 		return "the server with host key " + fp
 	}
 	var b strings.Builder
-	if r.Login {
+	if r.Sudo {
+		// The host names itself; with a forwarded agent, Via says which
+		// server really asked.
+		fmt.Fprintf(&b, "Run sudo as %s on %s, without a password.\n\n", r.User, r.SudoHost)
+	} else if r.Login && r.Privileged {
+		fmt.Fprintf(&b, "Log in as %s on %s, with privileged access: the server requires it for this account.\n\n", r.User, server(r.Host))
+	} else if r.Login {
 		fmt.Fprintf(&b, "Log in as %s on %s.\n\n", r.User, server(r.Host))
 	} else {
 		b.WriteString("A program asked shoossh to sign something that isn't an SSH login.\n\n")
 	}
 	switch {
 	case r.Forwarded:
-		fmt.Fprintf(&b, "This request is forwarded from %s, where you're logged in with agent forwarding. Allow it only if you started this login yourself.\n\n", server(r.Via))
+		what := "login"
+		if r.Sudo {
+			what = "sudo"
+		}
+		fmt.Fprintf(&b, "This request is forwarded from %s, where you're logged in with agent forwarding. Allow it only if you started this %s yourself.\n\n", server(r.Via), what)
 	case !r.Bound:
 		b.WriteString("The SSH client didn't say whether this request is forwarded from another server.\n\n")
 	}

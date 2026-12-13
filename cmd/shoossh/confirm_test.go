@@ -45,6 +45,14 @@ func TestConfirmText(t *testing.T) {
 	if !strings.Contains(putty, "a server the SSH client didn't name") || !strings.Contains(putty, "didn't say whether") {
 		t.Errorf("unbound:\n%s", putty)
 	}
+	sudo := confirmText(agent.SignRequest{Sudo: true, User: "alice", SudoHost: "web1", Bound: true, Forwarded: true, Via: jump}, names)
+	if !strings.HasPrefix(sudo, "Run sudo as alice on web1, without a password.") || !strings.Contains(sudo, "started this sudo yourself") {
+		t.Errorf("sudo:\n%s", sudo)
+	}
+	priv := confirmText(agent.SignRequest{Login: true, Privileged: true, User: "root", Bound: true, Host: web}, names)
+	if !strings.Contains(priv, "Log in as root on web1") || !strings.Contains(priv, "with privileged access") {
+		t.Errorf("privileged login:\n%s", priv)
+	}
 	other := confirmText(agent.SignRequest{Bound: true}, names)
 	if !strings.Contains(other, "isn't an SSH login") {
 		t.Errorf("not a login:\n%s", other)
@@ -87,11 +95,11 @@ func TestStricter(t *testing.T) {
 }
 
 func TestConfirmChoices(t *testing.T) {
-	c := confirmChoices("", "forwarded")
+	c := confirmList.choices("", "forwarded")
 	if len(c) != 5 || c[0].Label != "Default: only for requests forwarded from a server" || !c[0].Selected {
 		t.Errorf("choices = %+v", c)
 	}
-	c = confirmChoices("all", "")
+	c = confirmList.choices("all", "")
 	if c[0].Label != "Default: only for requests forwarded from a server" || !c[4].Selected || c[0].Selected {
 		t.Errorf("choices = %+v", c)
 	}

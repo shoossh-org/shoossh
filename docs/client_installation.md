@@ -178,14 +178,16 @@ Send that line to the server's administrator, or add it to an account's `~/.shoo
 
 ## Privileged access
 
-If your organisation has given you the `SSH.Privileged` role, the tray shows **Privileged access**. Servers can be set up so that root and root-equivalent accounts only accept you while it's switched on. Choose how long, **15 minutes**, **1 hour** or **4 hours**. While it's on, the tray's status lines show *Privileged access on until* and the time, and **Privileged access → Switch off** ends it early. It switches itself off when the time is up, or when you sign out. Without a desktop:
+Servers can treat root and root-equivalent accounts as needing privileged access, and can let you `sudo` with shoossh. Those are privileged requests, and need the `SSH.Privileged` role. By default shoossh asks about each with a pop-up; **Yes** allows that one request only.
+
+If you have the role, the tray shows **Privileged access**: switch it on for **15 minutes**, **1 hour** or **4 hours**, and shoossh stops asking until then. The tray's status lines show *Privileged access on until* and the time, and **Privileged access → Switch off** ends it early. It switches itself off when the time is up, or when you sign out. Without a desktop:
 
 ```
 shoossh privileged 1h
 shoossh privileged off
 ```
 
-Without the role, you won't see the menu item.
+Without the role, you won't see the menu item. **Privileged requests** in Settings can also make shoossh always ask (`ask`), or refuse them all (`deny`); the default is `ask-when-off`. Administrators can set it with the `PrivilegedRequests` policy value on Windows, or `privileged_requests` in `/etc/shoossh/client.json` on Linux.
 
 ## Confirming logins
 

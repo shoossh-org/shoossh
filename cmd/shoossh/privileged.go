@@ -27,8 +27,8 @@ func privilegedRole() string {
 }
 
 // privilege is whether privileged access is switched on, and until when.
-// While it is, the agent's certificate also lists the privileged principal,
-// which hosts with privileged_principal require for privileged accounts.
+// While it is, privileged requests are signed without a pop-up, if the
+// privileged_requests setting is ask-when-off.
 type privilege struct {
 	mu    sync.Mutex
 	until time.Time
@@ -63,8 +63,8 @@ type privilegedReply struct {
 }
 
 // servePrivileged handles extPrivileged: it records the request and renews
-// at once, so the certificate changes now. Whether the token holds the role
-// is checked by the issuer, against the new token.
+// at once, so the status shows it now. Whether the token holds the role is
+// checked by the issuer, against the new token.
 func servePrivileged(a *agent.Agent, p *privilege, renew func()) {
 	a.HandleExtension(extPrivileged, func(contents []byte) ([]byte, error) {
 		var req privilegedRequest
@@ -120,11 +120,12 @@ func newPrivilegedCmd(g *globalFlags) *cobra.Command {
 		Short: "Switch privileged access on for a while, or off",
 		Long: `Switch privileged access on for a while, such as 1h, or off.
 
-While it's on, the agent's certificate also lists the privileged principal.
-Hosts set up with privileged_principal let you log in to privileged accounts,
-such as root or members of sudo, only then. It needs the privileged role
-(SSH.Privileged, or SHOOSSH_PRIVILEGED_ROLE) in your token; the host checks
-that role itself.
+Privileged requests are logins a host allows only with the privileged
+certificate, such as root, and sudo without a password. The agent offers
+that certificate when your token holds the privileged role (SSH.Privileged,
+or SHOOSSH_PRIVILEGED_ROLE), and asks with a pop-up before each privileged
+request. While privileged access is on, it doesn't ask, unless the
+privileged_requests setting is "ask" (always ask) or "deny" (refuse).
 
 It switches itself off when the time is up, or when you sign out. With no
 argument it shows whether it's on.`,

@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -66,13 +67,19 @@ func (c *Config) privileged(a *Account) string {
 	return ""
 }
 
+// ErrPrivilegedCertificate is the refusal of an ordinary certificate for a
+// login that needs the privileged one. shoossh offers that one second, so
+// ssh usually goes on to it: unless the token lacks the role, or the
+// person's privileged_requests setting refuses them.
+var ErrPrivilegedCertificate = errors.New("needs the privileged certificate")
+
 // checkAccount applies the host's restrictions on which accounts shoossh
 // may log in to: login_group, and privileged_role for privileged accounts.
 //
 // grantRequires is a grant's privilege="required": the login then counts as
-// privileged whatever the account. It needs privileged access switched on
-// even where the host doesn't set privileged_principal, so the option
-// never quietly does nothing.
+// privileged whatever the account. It needs the privileged certificate even
+// where the host doesn't set privileged_principal, so the option never
+// quietly does nothing.
 func (v *Verifier) checkAccount(user, identity string, c *Claims, principals []string, grantRequires bool) (privileged string, elevated bool, err error) {
 	cfg := v.Config
 	if cfg.NeedsAccount() {
@@ -99,8 +106,8 @@ func (v *Verifier) checkAccount(user, identity string, c *Claims, principals []s
 		return "", elevated, nil
 	}
 	if principal != "" && !elevated {
-		return "", false, fmt.Errorf("%s is a privileged account (%s); %s hasn't switched on privileged access in shoossh (the certificate doesn't list %s)",
-			user, privileged, identity, principal)
+		return "", false, fmt.Errorf("%w: %s is a privileged account (%s), and this certificate, for %s, doesn't list %s",
+			ErrPrivilegedCertificate, user, privileged, identity, principal)
 	}
 	if len(cfg.PrivilegedRoles) > 0 {
 		if _, ok := heldRole(c, cfg.PrivilegedRoles); !ok {

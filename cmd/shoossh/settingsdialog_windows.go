@@ -287,7 +287,7 @@ func (d *settingsDialog) run(ready chan<- error) {
 	d.build(hwnd, user, nil, "")
 	d.center(hwnd)
 	procShowWindow.Call(uintptr(hwnd), swShow)
-	procSetForegroundWindow.Call(uintptr(hwnd))
+	forceForeground(uintptr(hwnd))
 	ready <- nil
 
 	var m msgW
@@ -584,7 +584,7 @@ func dialogProc(hwnd windows.HWND, msg uint32, wparam, lparam uintptr) uintptr {
 		return brush
 	case wmApp: // open() again: bring it to the front
 		procShowWindow.Call(uintptr(hwnd), 9 /*SW_RESTORE*/)
-		procSetForegroundWindow.Call(uintptr(hwnd))
+		forceForeground(uintptr(hwnd))
 		return 0
 	case wmClose:
 		procDestroyWindow.Call(uintptr(hwnd))

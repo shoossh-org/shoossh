@@ -82,17 +82,17 @@ Description: App role needed for privileged accounts (optional):
 Template: shoossh-verifier/privileged_switch
 Type: boolean
 Default: false
-Description: Allow privileged accounts only while privileged access is on?
- If you choose yes, logging in to a privileged account also needs the
- person to have switched on privileged access in shoossh, for a while,
- from the tray's Privileged access menu or with 'shoossh privileged 1h'.
- Day to day their logins can't reach root or sudo accounts, so a mistake
- or a script running as them can't either.
+Description: Require privileged access for privileged accounts?
+ If you choose yes, logging in to a privileged account needs shoossh's
+ privileged certificate. Using it is a privileged request: the person's
+ shoossh asks them with a pop-up first, unless they've switched privileged
+ access on in the tray for a while. So a mistake, a script running as
+ them, or a server they forward their agent to can't reach root without
+ their OK.
  .
- shoossh offers the switch only to people whose token holds the
- privileged role (SSH.Privileged by default), so use it together with the
- app role above. It is the person's own choice, made on their computer:
- it narrows their access and never widens it.
+ shoossh has a privileged certificate only for people whose token holds
+ the privileged role (SSH.Privileged by default), so use it together with
+ the app role above. It narrows their access and never widens it.
 
 Template: shoossh-verifier/configure_sshd
 Type: boolean

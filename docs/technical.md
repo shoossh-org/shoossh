@@ -22,6 +22,7 @@ Both are one command-line program, `shoossh`.
 | Sign-in and PoP tokens | `shoossh login`, `shoossh token` | Works against Entra. SHR binds access tokens to the key; Entra ignores DPoP |
 | SSH certificate | `shoossh ssh-cert` | Works with stock OpenSSH |
 | Host verifier | `shoossh verify` | Works with stock `sshd`. Grants are explicit: an Entra user, by tenant ID and object ID, per Unix account, in the host's config or the user's `~/.shoossh/authorized_identities`. Root is allowed like any other account (unit-tested; the end-to-end test logged in as an ordinary user). The sudo helper for private home folders is untested with sudo |
+| sudo with a shoossh pass | `shoossh pam-sudo` | Packaged as `shoossh-sudo`, through `pam_exec`. A privileged request: needs the privileged role, and the person's OK |
 | Renewing SSH agent | `shoossh agent` | Works on Linux and Windows, including PuTTY through Pageant's pipe |
 | Tray app | `shoossh tray` | Works on Windows and Linux (StatusNotifierItem); not built for macOS |
 | TPM key | `shoossh login --key-store` | Works on Windows. Falls back to a software key elsewhere |
@@ -335,7 +336,7 @@ upn_change_role SSH.UPNChange
 # optional: only accounts in this group; privileged accounts need this role
 login_group     shoossh-users
 privileged_role SSH.Privileged
-# optional: privileged accounts also need privileged access switched on
+# optional: privileged accounts need the privileged certificate: each login is a privileged request
 privileged_principal shoossh-privileged
 
 # optional: only tokens holding one of these app roles may log in at all
@@ -398,7 +399,7 @@ privilege="required" <tenant-id>:<object-id> you@example.com
 allow deploy privilege="required" <tenant-id>:<object-id> bob@example.com
 ```
 
-A login through such a grant counts as privileged whatever the account (`privileged="the grant requires privileged access"` in the log). It needs privileged access switched on: the `privileged_principal`, or `shoossh-privileged` on hosts that don't set one, so the option never quietly does nothing. It also needs a role from `privileged_role`, if the host sets it. If any of a person's grants for an account has the option, it applies whichever grant lets them in, so a second, plain grant can't get round it. Options only narrow a grant. An unknown option or value makes the line invalid: `verifier.conf` fails its check, and a line in `authorized_identities` is skipped, so a typo never leaves a grant wider than meant. The package keeps `allow` lines with options as they are when it rewrites `verifier.conf`.
+A login through such a grant counts as privileged whatever the account (`privileged="the grant requires privileged access"` in the log). It needs the privileged certificate: the `privileged_principal`, or `shoossh-privileged` on hosts that don't set one, so the option never quietly does nothing. It also needs a role from `privileged_role`, if the host sets it. If any of a person's grants for an account has the option, it applies whichever grant lets them in, so a second, plain grant can't get round it. Options only narrow a grant. An unknown option or value makes the line invalid: `verifier.conf` fails its check, and a line in `authorized_identities` is skipped, so a typo never leaves a grant wider than meant. The package keeps `allow` lines with options as they are when it rewrites `verifier.conf`.
 
 The rules are those of `sshd`'s `StrictModes`: the home folder, `.shoossh` and the file must be owned by the user or root and not writable by group or others, and `.shoossh` and the file can't be symlinks. Otherwise the file is ignored, and the log says why. Lines that aren't identities are skipped and reported by line number, without their contents. `authorized_identities no` in `verifier.conf` turns these files off.
 
@@ -416,17 +417,38 @@ The verifier never runs as root; it refuses to. Home folders are often private (
 
 The verifier looks up the account's uid and groups through NSS (`getent`, `id`), so LDAP and SSSD accounts work, and no root is needed. If the lookup fails, the login is refused. Each `ALLOW` of a privileged account logs why it counts as privileged.
 
-- `privileged_principal shoossh-privileged`: logging in to a privileged account also needs the certificate to list this principal. The agent lists it only while the person has switched on privileged access, from the tray's **Privileged access** menu (15 minutes, 1 hour or 4 hours) or with `shoossh privileged 1h`, for at most 8 hours. The certificate then expires when privileged access ends, and the agent goes back to an ordinary one. It switches off by itself when the time is up, when the person signs out, or when a renewed token no longer holds the role. `shoossh privileged off` ends it early.
+- `privileged_principal shoossh-privileged`: logging in to a privileged account also needs the certificate to list this principal.
 
-  The tray offers the switch only when the token holds `SSH.Privileged`, or the role named by `SHOOSSH_PRIVILEGED_ROLE`, so pair this with `privileged_role`. The certificate is self-signed, so the person chooses the principal: the host uses it only to refuse, never to allow. It narrows a person's own access, guarding against mistakes and scripts that run as them. It doesn't stop software that controls their agent, which could switch it on too; for a time limit Entra enforces, use PIM on the role. `ALLOW` lines record `elevated=yes` when the principal was listed.
+  When the token holds `SSH.Privileged` (or the role named by `SHOOSSH_PRIVILEGED_ROLE`), the agent holds two certificates for the same key and token: an ordinary one, and a privileged one that also lists `shoossh-privileged`. It offers the ordinary one first. A host that requires privilege refuses it, logging a `NOTE` rather than a `DENY`, and `ssh` goes on to the privileged one. So a request to sign with the privileged certificate means a host required privilege: that's a **privileged request**, as is any sudo challenge. The person's `privileged_requests` setting decides what happens:
 
-So with all of them on, logging in as root takes a grant, root in `shoossh-users` on that host, the `SSH.Privileged` role in Entra, and privileged access switched on.
+  | `privileged_requests` | Switched on | Switched off |
+  |---|---|---|
+  | `ask-when-off` (default) | signed | pop-up |
+  | `ask` | pop-up | pop-up |
+  | `deny` | refused | refused; the privileged certificate isn't offered |
+
+  **Yes** in the pop-up allows that one request; it doesn't switch anything on. The switch is the tray's **Privileged access** menu (15 minutes, 1 hour or 4 hours), or `shoossh privileged 1h`, for at most 8 hours. It switches off by itself when the time is up, when the person signs out, or when a renewed token no longer holds the role. Ordinary requests follow `confirm_logins` as before.
+
+  Pair this with `privileged_role`. The certificate is self-signed, so the person chooses the principal: the host uses it only to refuse, never to allow. It narrows a person's own access, guarding against mistakes and scripts that run as them, and with the pop-up, against a server they forward their agent to. It doesn't stop software that controls their computer; for a time limit Entra enforces, use PIM on the role. `ALLOW` lines record `elevated=yes` for the privileged certificate.
+
+So with all of them on, logging in as root takes a grant, root in `shoossh-users` on that host, the `SSH.Privileged` role in Entra, and the person's OK: a pop-up, or privileged access switched on.
 
 **App roles.** To be able to withdraw access centrally in Entra, on top of the hosts' grants, define app roles on the app registration (*App roles*, allowed member types *Users/Groups*). Give each a value such as `SSH.Admin` or `SSH.Prod`. Then assign users or groups to them under its *Enterprise application* → *Users and groups*. Assigning groups needs Entra ID P1. Entra puts the assigned roles in the access token's `roles` claim, in v1 and v2 tokens alike. The verifier uses them as a gate: `require_role <value>`, repeatable, makes a host refuse any token that holds none of the listed roles, whatever the grants say. It doesn't let anyone in by itself: a user needs a grant as well. Give production hosts `require_role SSH.Prod`, and someone granted a login there still can't use it once the role is removed in Entra.
 
 Role values are matched exactly, case included, as Entra issues them. Role changes take effect on the next access token, so within about an hour, or straight away after **Renew now** in the tray. A role removed in Entra stops working when the current token expires.
 
 **Proof-of-possession schemes.** `--scheme shr` (the default) uses Entra's signed-HTTP-request PoP (`token_type=pop`, `req_cnf`), the scheme MSAL uses. `--scheme dpop` uses standard DPoP (RFC 9449), which Entra ignores. `shoossh` checks that each API token comes back with the expected `token_type`, and with a `cnf` claim naming the key. If Entra issues a plain bearer token instead, `shoossh` refuses it and says why. `--allow-unbound` prints the token anyway, which helps when diagnosing app setup.
+
+## sudo
+
+`shoossh-sudo` adds `auth sufficient pam_exec.so quiet seteuid stdout /usr/bin/shoossh pam-sudo` to `/etc/pam.d/sudo`. `pam-sudo` then:
+
+1. **As root,** reads `SSH_AUTH_SOCK` from the environment of the process that ran it. `pam_exec` passes only PAM's environment, so it reads `/proc/<ppid>/environ`, after checking that the parent is `sudo`, started by `PAM_USER`.
+2. **As the user,** connects to that socket. The path is the user's choice, so root doesn't open it for them.
+3. **As the `shoossh` user,** for good, does what `shoossh verify` does for a login as `PAM_USER`, with `verifier.conf`. On top of that, it must be the privileged certificate, listing the privileged principal (`privileged_principal`, or `shoossh-privileged`), and the token must hold a privileged role (`privileged_role`, or `SSH.Privileged`). Here these apply whatever the account, unlike for logins.
+4. Asks the agent to sign a fresh challenge with the certificate's key: an SSH string `sudo-challenge-v1@shoossh.org`, then the host name, the account and 32 random bytes. The data can't be mistaken for an SSH login request, which starts with a session ID. The agent recognises it, so its pop-up can say what it's for. Only a present agent holding the key can answer, so a certificate copied from a log or an earlier login is no use.
+
+It exits 0 to approve, and 1 otherwise, so PAM falls through to the password. The whole check is limited to 45 seconds, a pop-up included.
 
 ## Token roles
 

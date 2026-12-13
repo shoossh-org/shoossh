@@ -67,6 +67,7 @@ On Windows, Settings is a window. On Linux it opens as a page in your browser.
 
 - **Directory (tenant) ID**, **Application (client) ID**, **API scope:** where to sign in. Leave a box empty to use the value shown in grey, which comes from the installer or the environment.
 - **Ask before each SSH login:** when shoossh should ask you before it lets a login go ahead (see the next section).
+- **Privileged requests:** what to do with privileged requests (see [Privileged access](#privileged-access)).
 
 Values your organisation sets are shown but can't be changed. **Save** keeps your changes. **Save and sign in** also signs you in. If something isn't valid, it says what in red, under that box, and nothing is saved. At the bottom are the shoossh version and where your settings are kept.
 
@@ -95,14 +96,35 @@ On Linux, the pop-up needs a desktop and the `ssh-askpass` program. Without them
 
 ## Privileged access
 
-Some servers only let you log in to powerful accounts, such as `root`, while you've switched privileged access on. If your organisation allows you this, the menu has **Privileged access**:
+Some servers treat powerful accounts, such as `root`, as needing privileged access, and some let you `sudo` with shoossh instead of a password. These are **privileged requests**, and they need the `SSH.Privileged` role from your organisation. Without it, shoossh can't make them, and the menu item below doesn't appear.
+
+By default, shoossh asks you about each one:
+
+> Log in as root on web1, with privileged access: the server requires it for this account.
+
+or
+
+> Run sudo as alice on web1, without a password.
+
+Choose **Yes** to allow that one request, or **No** to refuse it. Each request is asked about on its own, so you can decide server by server.
+
+When you have a lot to do, switch privileged access on so it stops asking:
 
 1. Choose **Privileged access →** **For 15 minutes**, **For 1 hour** or **For 4 hours**.
 2. The menu shows *Privileged access on until …* with the time left, and the icon's tooltip says so too.
-3. Log in to the server as you need.
-4. When you're done, choose **Privileged access → Switch off**, or let it run out.
+3. When you're done, choose **Privileged access → Switch off**, or let it run out.
 
-It switches itself off when the time is up, when you sign out, or if your organisation removes your permission. Without that permission, the menu item doesn't appear. Your ordinary logins work the same with it on or off.
+It switches itself off when the time is up, when you sign out, or if your organisation removes the role.
+
+**Privileged requests** in Settings changes this:
+
+| Choice | Switched on | Switched off |
+|---|---|---|
+| Ask, unless privileged access is switched on (the default) | no pop-up | pop-up for each |
+| Always ask | pop-up for each | pop-up for each |
+| Refuse them | refused | refused |
+
+With **Refuse them**, the Privileged access menu item is hidden, and `sudo` asks for your password as usual. Ordinary logins aren't affected by any of these; they follow **Ask before each SSH login**.
 
 ## Your sign-in and your key
 
@@ -119,7 +141,7 @@ It switches itself off when the time is up, when you sign out, or if your organi
 | *Sign in… (set up first)* | Open **Settings…** and fill in the three values |
 | Blue icon, *Renewal failed, retrying at …* | Usually a network problem; it retries by itself. Your pass still works until the time shown |
 | Grey icon, *The shoossh agent isn't running* | The tray restarts it by itself. If it stays grey, **Open log** to see why |
-| Login refused although the icon is green | The server hasn't granted you that account, or wants privileged access switched on, or a role you don't have. The server's administrator can see why in its log |
+| Login refused although the icon is green | The server hasn't granted you that account, or it needs privileged access and you refused the pop-up, lack the role, or have **Privileged requests** set to refuse. The server's administrator can see why in its log |
 | A pop-up you didn't expect | Choose **No**. If it says the request was forwarded, tell your administrator |
 
 For anything else, **Open log** shows what the tray did, and [Technical details](technical.md) explains how it all works.

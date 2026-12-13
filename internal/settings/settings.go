@@ -31,6 +31,9 @@ type Settings struct {
 	// ConfirmLogins is which SSH logins the agent asks about with a pop-up
 	// before signing: all, forwarded or none.
 	ConfirmLogins string `json:"confirm_logins,omitempty"`
+	// PrivilegedRequests is what the agent does with privileged requests:
+	// ask, ask-when-off or deny.
+	PrivilegedRequests string `json:"privileged_requests,omitempty"`
 }
 
 // Source says where a value came from.
@@ -57,6 +60,13 @@ const (
 	ConfirmNone        = "none"
 	// ConfirmDefault applies when nothing sets confirm_logins.
 	ConfirmDefault = ConfirmForwarded
+	// PrivilegedRequests is the field's name, and its values.
+	PrivilegedRequests   = "privileged_requests"
+	PrivilegedAsk        = "ask"
+	PrivilegedAskWhenOff = "ask-when-off"
+	PrivilegedDeny       = "deny"
+	// PrivilegedDefault applies when nothing sets privileged_requests.
+	PrivilegedDefault = PrivilegedAskWhenOff
 )
 
 // Resolved is the settings in effect, and where each came from.
@@ -117,6 +127,9 @@ func Load(dir string) (Resolved, []error) {
 		if r.ConfirmLogins == "" && clean.ConfirmLogins != "" {
 			r.ConfirmLogins, r.From[ConfirmLogins] = clean.ConfirmLogins, l.from
 		}
+		if r.PrivilegedRequests == "" && clean.PrivilegedRequests != "" {
+			r.PrivilegedRequests, r.From[PrivilegedRequests] = clean.PrivilegedRequests, l.from
+		}
 	}
 	return r, warnings
 }
@@ -152,6 +165,13 @@ func (s Settings) Clean() (Settings, []error) {
 			errs = append(errs, err)
 		} else {
 			out.ConfirmLogins = v
+		}
+	}
+	if s.PrivilegedRequests != "" {
+		if v, err := CheckPrivileged(s.PrivilegedRequests); err != nil {
+			errs = append(errs, err)
+		} else {
+			out.PrivilegedRequests = v
 		}
 	}
 	return out, errs
@@ -210,7 +230,8 @@ func envSettings() Settings {
 		ClientID: getenv("SHOOSSH_CLIENT_ID"),
 		APIScope: getenv("SHOOSSH_API_SCOPE"),
 
-		ConfirmLogins: getenv("SHOOSSH_CONFIRM_LOGINS"),
+		ConfirmLogins:      getenv("SHOOSSH_CONFIRM_LOGINS"),
+		PrivilegedRequests: getenv("SHOOSSH_PRIVILEGED_REQUESTS"),
 	}
 }
 
@@ -252,6 +273,16 @@ func CheckScope(v string) (string, error) {
 		return "", fmt.Errorf("the API scope is %q, which isn't a scope like api://<app-id>/ssh.login", v)
 	}
 	return v, nil
+}
+
+// CheckPrivileged checks a privileged_requests value: ask, ask-when-off or
+// deny.
+func CheckPrivileged(v string) (string, error) {
+	switch c := strings.ToLower(Clean(v)); c {
+	case PrivilegedAsk, PrivilegedAskWhenOff, PrivilegedDeny:
+		return c, nil
+	}
+	return "", fmt.Errorf("privileged requests are ask, ask-when-off or deny, not %q", v)
 }
 
 // CheckConfirm checks a confirm_logins value: all, forwarded-or-unspecified,

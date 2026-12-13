@@ -30,7 +30,7 @@ Your organisation already manages people in Microsoft Entra ID, with MFA, Condit
 - **One sign-in, with MFA.** A browser sign-in to Microsoft when the tray app starts, often with no prompt if the browser is already signed in. Entra's policies apply, such as MFA, compliant devices and sign-in frequency.
 - **Nothing long-lived to steal.** The credential a server sees lasts about an hour, and is renewed quietly in the background. On Windows the key is created inside the computer's TPM chip and can't be copied off it.
 - **Central control.** Disable an account, or remove an Entra app role, and new logins stop within the hour, on every server. Roles can be time-limited with Privileged Identity Management.
-- **Privileged access only when you mean it.** People allowed to use `root` and root-equivalent accounts can switch that on from the tray for a while, then it switches itself off. Day to day, their logins can't reach those accounts.
+- **Privileged access only when you mean it.** Servers can mark `root` and root-equivalent accounts as needing privileged access. Each such login, and each `sudo` without a password, then needs your OK in a pop-up, unless you've switched privileged access on in the tray for a while. You can also refuse them outright.
 - **Explicit access.** Each server lists exactly which people may log in as which accounts, by their permanent Entra identity rather than a name that could be reused. Logging in as `root` works like any other account, if it's granted.
 - **A clear record.** Every login is logged with the person's identity and where they came from, even when several people share `root`. The session knows who logged in, too.
 - **Windows and Linux clients.** The shoossh agent runs on both. It hands your SSH client the current pass and signs each login, so users keep typing `ssh root@server`.
@@ -53,7 +53,7 @@ Granting access is what shoossh is for. Nobody can log in to a server until it h
 - **System-wide grants**, managed by the server's administrator, cover any account on the server. They suit access that's decided centrally and rolled out to many servers.
 - **User-managed grants** let users manage access to their own account themselves, just as they can today with `~/.ssh/authorized_keys`. An administrator can turn them off.
 
-On top of any grant, a server can also require an Entra app role, so access can still be withdrawn centrally, and can limit which accounts shoossh may reach at all. Any grant can also require the person to switch on privileged access before using it. shoossh only ever adds checks: the server's existing `sshd` rules still apply, such as `PermitRootLogin`, `AllowUsers` and `DenyGroups`. If `sshd` doesn't allow root to log in, a shoossh grant doesn't change that. [Installing the server](docs/server_installation.md#3-grant-access) shows how to set up both kinds of grant.
+On top of any grant, a server can also require an Entra app role, so access can still be withdrawn centrally, and can limit which accounts shoossh may reach at all. Any grant can also require privileged access, so each use needs the person's OK. shoossh only ever adds checks: the server's existing `sshd` rules still apply, such as `PermitRootLogin`, `AllowUsers` and `DenyGroups`. If `sshd` doesn't allow root to log in, a shoossh grant doesn't change that. [Installing the server](docs/server_installation.md#3-grant-access) shows how to set up both kinds of grant.
 
 ## What setting it up involves
 

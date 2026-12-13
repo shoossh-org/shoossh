@@ -100,8 +100,8 @@ type Config struct {
 	// PrivilegedRoles: if set, privileged accounts need one of these roles.
 	PrivilegedRoles []string
 	// PrivilegedPrincipal: if set, privileged accounts also need the
-	// certificate to list it, which the client does only while the user has
-	// switched on privileged access.
+	// certificate to list it: the privileged certificate, which the agent
+	// signs with only as the person's privileged_requests setting says.
 	PrivilegedPrincipal string
 	// PrivilegedGroups replaces DefaultPrivilegedGroups if set.
 	PrivilegedGroups []string
