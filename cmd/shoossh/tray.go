@@ -60,12 +60,13 @@ with nothing set up doesn't open Settings by itself: it waits for someone to
 choose Settings… or Sign in…. That suits computers where not everyone uses
 shoossh.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			logger, closeLog, err := openTrayLog(g, cmd.ErrOrStderr())
+			child := isTrayChild()
+			logger, closeLog, err := openTrayLog(g, trayLogEcho(child, cmd.ErrOrStderr()))
 			if err != nil {
 				return err
 			}
 			defer closeLog()
-			if !isTrayChild() {
+			if !child {
 				// This is the watchdog: one per session, running the tray.
 				release, first := singleInstance()
 				if !first {

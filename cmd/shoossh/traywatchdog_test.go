@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +140,20 @@ func TestRunTrayChild(t *testing.T) {
 	code, err := runTrayChild(os.Stderr)
 	if err != nil || code != 3 {
 		t.Fatalf("runTrayChild = %d, %v; want exit code 3 (child saw %s=1)", code, err, trayChildEnv)
+	}
+}
+
+func TestTrayLogEcho(t *testing.T) {
+	var stderr bytes.Buffer
+	if trayLogEcho(false, &stderr) != io.Writer(&stderr) {
+		t.Fatal("the watchdog, or a tray started by hand, should echo its log to stderr")
+	}
+	child := trayLogEcho(true, &stderr)
+	if runtime.GOOS == "windows" {
+		if child != io.Discard {
+			t.Fatal("a Windows tray under the watchdog would log every line twice")
+		}
+	} else if child != io.Writer(&stderr) {
+		t.Fatal("elsewhere the tray's stderr is the terminal, not the log")
 	}
 }

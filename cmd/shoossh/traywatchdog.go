@@ -94,6 +94,17 @@ func trayChildErrors(logger *log.Logger) io.Writer {
 	return os.Stderr
 }
 
+// trayLogEcho is where the tray copies its log lines besides tray.log: its
+// stderr, except in a Windows tray the watchdog started, whose stderr goes
+// to tray.log already (see trayChildErrors), so each line would be there
+// twice.
+func trayLogEcho(child bool, stderr io.Writer) io.Writer {
+	if child && runtime.GOOS == "windows" {
+		return io.Discard
+	}
+	return stderr
+}
+
 // isTrayChild says whether this process is the tray a watchdog started, and
 // clears the marker so nothing the tray starts inherits it.
 func isTrayChild() bool {
