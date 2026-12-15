@@ -47,6 +47,9 @@ The tray runs the shoossh agent itself, so it's the only thing to start at
 logon. If an agent is already running, the tray shows its state instead, and
 starts its own if that one stops.
 
+If the tray stops unexpectedly it's started again after 5 seconds, up to 5
+times in 10 minutes; why it stopped is at the end of tray.log.
+
 Logs go to tray.log in the shoossh directory. On Windows, build it without a
 console window:
   go build -ldflags -H=windowsgui -o shoossh-tray.exe ./cmd/shoossh
@@ -62,12 +65,17 @@ shoossh.`,
 				return err
 			}
 			defer closeLog()
-			release, first := singleInstance()
-			if !first {
-				logger.Printf("the tray is already running")
-				return nil
+			if !isTrayChild() {
+				// This is the watchdog: one per session, running the tray.
+				release, first := singleInstance()
+				if !first {
+					logger.Printf("the tray is already running")
+					return nil
+				}
+				defer release()
+				return watchTray(logger, runTrayChild, time.Sleep, time.Now)
 			}
-			defer release()
+			recordCrashes(g, logger)
 			ctx, cancel := context.WithCancel(cmd.Context())
 			defer cancel()
 			t := &trayApp{g: g, opts: opts, quiet: quiet, logger: logger, ctx: ctx, cancel: cancel,

@@ -11,6 +11,8 @@ This manual covers using the tray. To install it, see [Installing the client](cl
 
 On Windows only one tray runs at a time, so starting it again does nothing.
 
+If the tray stops unexpectedly, it starts again by itself after 5 seconds. Like any start, it then asks you to sign in in your browser, and keys you added with `ssh-add` need adding again, as they're kept only in memory. If it stops 5 times within 10 minutes, it stays stopped: start it from the Start menu once you've looked at the log. In Task Manager you'll see two `shoossh-tray.exe`: the tray, and a small one that starts it again.
+
 ## The first time
 
 1. Open **Settings…**. On Windows it opens by itself the first time.
@@ -163,6 +165,7 @@ With **Refuse them**, the Privileged access menu item is hidden, and `sudo` asks
 | Blue icon, *Renewal failed, retrying at …* | Usually a network problem; it retries by itself. Your pass still works until the time shown |
 | Grey icon, *The shoossh agent isn't running* | The tray restarts it by itself. If it stays grey, **Open log** to see why |
 | Login refused although the icon is green | The server hasn't granted you that account, or it needs privileged access and you refused the pop-up, lack the role, or have **Privileged requests** set to refuse. The server's administrator can see why in its log |
+| The icon disappeared, or the tray asked you to sign in out of the blue | The tray stopped and was started again. **Open log**: the report of why it stopped is just before *the tray stopped unexpectedly*. Send that part to whoever looks after shoossh |
 | A pop-up you didn't expect | Choose **No**. If it says the request was forwarded, tell your administrator |
 
 For anything else, **Open log** shows what the tray did, and [Technical details](technical.md) explains how it all works.
