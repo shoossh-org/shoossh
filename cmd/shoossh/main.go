@@ -37,6 +37,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	root := newRootCmd()
+	allowExplorerStart(os.Args[0])
 	if args := os.Args[1:]; isTrayBinary(os.Args[0]) && (len(args) == 0 || strings.HasPrefix(args[0], "-")) {
 		// shoossh-tray.exe, started at logon: the tray is its default command.
 		root.SetArgs(append([]string{"tray"}, args...))
@@ -56,6 +57,18 @@ func main() {
 
 // trayChildEnv is set in a tray started by the tray's watchdog.
 const trayChildEnv = "SHOOSSH_TRAY_CHILD"
+
+// allowExplorerStart lets the tray program start from Explorer. Cobra's
+// "mousetrap" makes a Windows program that Explorer started (a double-click,
+// the Start menu, the logon Run entry) print "This is a command line
+// tool..." and exit after 5 seconds. That suits shoossh.exe, but the tray
+// is meant to be started that way, and as a GUI program it would just
+// vanish without a word.
+func allowExplorerStart(arg0 string) {
+	if isTrayBinary(arg0) {
+		cobra.MousetrapHelpText = ""
+	}
+}
 
 // isTrayBinary reports whether the program is called shoossh-tray, as the
 // Windows GUI build is.
