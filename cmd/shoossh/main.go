@@ -22,11 +22,11 @@ import (
 
 	"github.com/shoossh-org/shoossh/internal/agent"
 	"github.com/shoossh-org/shoossh/internal/authid"
+	"github.com/shoossh-org/shoossh/internal/cli"
 	"github.com/shoossh-org/shoossh/internal/dpop"
 	"github.com/shoossh-org/shoossh/internal/entra"
 	"github.com/shoossh-org/shoossh/internal/keystore"
 	"github.com/shoossh-org/shoossh/internal/session"
-	"github.com/spf13/cobra"
 )
 
 type globalFlags struct {
@@ -37,7 +37,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	root := newRootCmd()
-	allowExplorerStart(os.Args[0])
 	if args := os.Args[1:]; isTrayBinary(os.Args[0]) && (len(args) == 0 || strings.HasPrefix(args[0], "-")) {
 		// shoossh-tray.exe, started at logon: the tray is its default command.
 		root.SetArgs(append([]string{"tray"}, args...))
@@ -58,18 +57,6 @@ func main() {
 // trayChildEnv is set in a tray started by the tray's watchdog.
 const trayChildEnv = "SHOOSSH_TRAY_CHILD"
 
-// allowExplorerStart lets the tray program start from Explorer. Cobra's
-// "mousetrap" makes a Windows program that Explorer started (a double-click,
-// the Start menu, the logon Run entry) print "This is a command line
-// tool..." and exit after 5 seconds. That suits shoossh.exe, but the tray
-// is meant to be started that way, and as a GUI program it would just
-// vanish without a word.
-func allowExplorerStart(arg0 string) {
-	if isTrayBinary(arg0) {
-		cobra.MousetrapHelpText = ""
-	}
-}
-
 // isTrayBinary reports whether the program is called shoossh-tray, as the
 // Windows GUI build is.
 func isTrayBinary(arg0 string) bool {
@@ -77,18 +64,15 @@ func isTrayBinary(arg0 string) bool {
 	return strings.TrimSuffix(name, ".exe") == "shoossh-tray"
 }
 
-func newRootCmd() *cobra.Command {
+func newRootCmd() *cli.Command {
 	g := &globalFlags{}
-	root := &cobra.Command{
-		Use:           "shoossh",
-		Short:         "Sign in to Microsoft Entra ID and get proof-of-possession tokens for an API",
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		Version:       currentBuild().String(),
+	root := &cli.Command{
+		Use:     "shoossh",
+		Short:   "Sign in to Microsoft Entra ID and get proof-of-possession tokens for an API",
+		Version: currentBuild().String(),
 	}
-	root.SetVersionTemplate("shoossh {{.Version}}\n")
 	root.PersistentFlags().StringVar(&g.dir, "dir", defaultDir(), "directory for the key and session files")
-	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+	root.PersistentPreRun = func(cmd *cli.Command, _ []string) {
 		if !cmd.Flags().Changed("dir") && getenv("SHOOSSH_DIR") == "" {
 			g.dir = moveLegacyDir(g.dir, cmd.ErrOrStderr())
 		}
@@ -144,14 +128,14 @@ func openKey(g *globalFlags) (crypto.Signer, error) {
 	return k.Signer, nil
 }
 
-func newLoginCmd(g *globalFlags) *cobra.Command {
+func newLoginCmd(g *globalFlags) *cli.Command {
 	var (
 		tenant, clientID, schemeName, prompt, keyStore string
 		apiScopes                                      []string
 		noBrowser, jsonOut, allowUnbound               bool
 		redirectPort                                   int
 	)
-	cmd := &cobra.Command{
+	cmd := &cli.Command{
 		Use:   "login",
 		Short: "Sign in through the browser (step 1), optionally getting an API token too",
 		Long: `Sign in to Entra ID as a public client: authorization code flow with PKCE and
@@ -161,7 +145,7 @@ tray), which keeps it only in memory; it is never written to disk.
 
 With --api-scope, also runs step 2 and prints the API access token. That
 works without an agent, but the sign-in then lasts only for this command.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cli.Command, _ []string) error {
 			// Unset flags come from the settings: the tray's Settings page,
 			// the organisation's policy, the installer, the environment.
 			r, _ := settings.Load(g.dir)
@@ -380,18 +364,18 @@ func signIn(ctx context.Context, g *globalFlags, o signInOptions) (*session.Sess
 	return s, prover, res.RefreshToken, nil
 }
 
-func newTokenCmd(g *globalFlags) *cobra.Command {
+func newTokenCmd(g *globalFlags) *cli.Command {
 	var (
 		apiScopes             []string
 		jsonOut, allowUnbound bool
 	)
-	cmd := &cobra.Command{
+	cmd := &cli.Command{
 		Use:   "token",
 		Short: "Get a proof-of-possession access token for an API (step 2)",
 		Long: `Ask the running shoossh agent, which holds the refresh token in memory, for
 an access token for an API that the app registration has permission to call,
 bound to the shoossh key. Prints the access token on stdout.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cli.Command, _ []string) error {
 			tok, err := tokenFromAgent(g, apiScopes, allowUnbound)
 			if err != nil {
 				return err
@@ -437,7 +421,7 @@ func loadSignedIn(g *globalFlags) (*session.Session, crypto.Signer, *dpop.Prover
 	return s, key, prover, nil
 }
 
-func printToken(cmd *cobra.Command, tok *entra.APIToken, scopes []string, jsonOut bool) error {
+func printToken(cmd *cli.Command, tok *entra.APIToken, scopes []string, jsonOut bool) error {
 	out := cmd.OutOrStdout()
 	if jsonOut {
 		enc := json.NewEncoder(out)
@@ -454,11 +438,11 @@ func printToken(cmd *cobra.Command, tok *entra.APIToken, scopes []string, jsonOu
 	return err
 }
 
-func newStatusCmd(g *globalFlags) *cobra.Command {
-	return &cobra.Command{
+func newStatusCmd(g *globalFlags) *cli.Command {
+	return &cli.Command{
 		Use:   "status",
 		Short: "Show who is signed in and which key tokens are bound to",
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cli.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			s, err := session.Load(g.sessionPath())
 			if errors.Is(err, fs.ErrNotExist) {
@@ -569,8 +553,8 @@ func printAgentStatus(out io.Writer, g *globalFlags) {
 	}
 }
 
-func newLogoutCmd(g *globalFlags) *cobra.Command {
-	return &cobra.Command{
+func newLogoutCmd(g *globalFlags) *cli.Command {
+	return &cli.Command{
 		Use:     "logout",
 		Aliases: []string{"signout", "sign-out"},
 		Short:   "Sign out: the agent forgets the refresh token and certificate",
@@ -582,8 +566,8 @@ Access tokens already issued can't be recalled: a certificate copied
 elsewhere stays usable until its token expires, within about an hour, and
 SSH sessions already open stay open. Your browser stays signed in to
 Microsoft; the next sign-in asks which account to use.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Args: cli.NoArgs,
+		RunE: func(cmd *cli.Command, _ []string) error {
 			if err := signOutOfAgent(g); errors.Is(err, errNoAgent) {
 				fmt.Fprintln(cmd.OutOrStdout(), "No shoossh agent is running, so nothing is signed in: the refresh token is only ever kept in an agent's memory.")
 				return nil

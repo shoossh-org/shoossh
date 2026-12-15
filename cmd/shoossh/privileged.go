@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/cli"
 	"github.com/shoossh-org/shoossh/internal/tray"
-	"github.com/spf13/cobra"
 )
 
 // extPrivileged switches privileged access on for a while, or off.
@@ -114,8 +114,8 @@ func askPrivileged(g *globalFlags, d time.Duration) (time.Time, error) {
 // match it.
 func holdsRole(roles []string, role string) bool { return slices.Contains(roles, role) }
 
-func newPrivilegedCmd(g *globalFlags) *cobra.Command {
-	return &cobra.Command{
+func newPrivilegedCmd(g *globalFlags) *cli.Command {
+	return &cli.Command{
 		Use:   "privileged [duration | off]",
 		Short: "Switch privileged access on for a while, or off",
 		Long: `Switch privileged access on for a while, such as 1h, or off.
@@ -130,8 +130,8 @@ privileged_requests setting is "ask" (always ask) or "deny" (refuse).
 It switches itself off when the time is up, or when you sign out. With no
 argument it shows whether it's on.`,
 		Example: "  shoossh privileged 1h\n  shoossh privileged off",
-		Args:    cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Args:    cli.MaximumNArgs(1),
+		RunE: func(cmd *cli.Command, args []string) error {
 			out := cmd.OutOrStdout()
 			if len(args) == 0 {
 				st, err := agent.ReadStatus(g.agentStatusPath())

@@ -13,20 +13,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shoossh-org/shoossh/internal/cli"
 	"github.com/shoossh-org/shoossh/internal/entra"
 	"github.com/shoossh-org/shoossh/internal/session"
 	"github.com/shoossh-org/shoossh/internal/sshcert"
-	"github.com/spf13/cobra"
 	"golang.org/x/crypto/ssh"
 )
 
-func newSSHCertCmd(g *globalFlags) *cobra.Command {
+func newSSHCertCmd(g *globalFlags) *cli.Command {
 	var (
 		apiScopes  []string
 		out        string
 		privileged bool
 	)
-	cmd := &cobra.Command{
+	cmd := &cli.Command{
 		Use:   "ssh-cert",
 		Short: "Write an SSH certificate carrying a fresh PoP access token",
 		Long: `Ask the running shoossh agent, which holds the refresh token, for a fresh
@@ -45,7 +45,7 @@ With --privileged, the certificate also lists the privileged principal, so
 hosts that ask for privileged access accept it for privileged accounts such
 as root. It needs the privileged role (SSH.Privileged, or
 SHOOSSH_PRIVILEGED_ROLE) in the token.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cli.Command, _ []string) error {
 			s, key, _, err := loadSignedIn(g)
 			if err != nil {
 				return err

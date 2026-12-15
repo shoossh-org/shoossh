@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/shoossh-org/shoossh/internal/authid"
+	"github.com/shoossh-org/shoossh/internal/cli"
 	"github.com/shoossh-org/shoossh/internal/verify"
-	"github.com/spf13/cobra"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
@@ -27,9 +27,9 @@ import (
 // included, so sudo never hangs on it.
 const pamSudoTimeout = 45 * time.Second
 
-func newPAMSudoCmd() *cobra.Command {
+func newPAMSudoCmd() *cli.Command {
 	var configPath string
-	cmd := &cobra.Command{
+	cmd := &cli.Command{
 		Use:   "pam-sudo",
 		Short: "Let sudo accept a shoossh pass instead of a password (run by pam_exec)",
 		Long: `Check, for sudo, the shoossh pass of the person running it. The
@@ -50,11 +50,9 @@ It exits 0 if all of that passes, so sudo goes ahead without a password,
 and 1 otherwise, so PAM asks for the password as usual. It reads sudo's
 environment as root, connects to the agent as the user, and checks the
 token as the shoossh user, like 'shoossh verify'.`,
-		Args: cobra.NoArgs,
+		Args: cli.NoArgs,
 		// Its own messages are its output; usage text would only confuse.
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cli.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), pamSudoTimeout)
 			defer cancel()
 			msg, err := pamSudo(ctx, configPath)

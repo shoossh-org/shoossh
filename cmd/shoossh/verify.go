@@ -13,17 +13,17 @@ import (
 	"time"
 
 	"github.com/shoossh-org/shoossh/internal/authid"
+	"github.com/shoossh-org/shoossh/internal/cli"
 	"github.com/shoossh-org/shoossh/internal/verify"
-	"github.com/spf13/cobra"
 )
 
-func newVerifyCmd() *cobra.Command {
+func newVerifyCmd() *cli.Command {
 	var (
 		configPath  string
 		checkConfig bool
 		connection  string
 	)
-	cmd := &cobra.Command{
+	cmd := &cli.Command{
 		Use:   "verify <user> <key> <key-type>",
 		Short: "Check a shoossh SSH certificate (run by sshd as AuthorizedKeysCommand)",
 		Long: `Check a shoossh SSH certificate offered for a login. sshd runs this as its
@@ -45,13 +45,13 @@ small shoossh-read-identities helper, which sudo lets the shoossh user run. Othe
 the log file named in the configuration.
 
 With --check-config, it only reads the configuration and reports any error.`,
-		Args: func(cmd *cobra.Command, args []string) error {
+		Args: func(cmd *cli.Command, args []string) error {
 			if checkConfig {
-				return cobra.NoArgs(cmd, args)
+				return cli.NoArgs(cmd, args)
 			}
-			return cobra.ExactArgs(3)(cmd, args)
+			return cli.ExactArgs(3)(cmd, args)
 		},
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cli.Command, args []string) error {
 			cfg, err := verify.LoadConfig(configPath)
 			if err != nil {
 				return err

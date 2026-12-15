@@ -5,14 +5,14 @@ package main
 import (
 	"errors"
 
-	"github.com/spf13/cobra"
+	"github.com/shoossh-org/shoossh/internal/cli"
 )
 
-func newPAMSudoCmd() *cobra.Command {
-	return &cobra.Command{
+func newPAMSudoCmd() *cli.Command {
+	return &cli.Command{
 		Use:    "pam-sudo",
 		Short:  "Let sudo accept a shoossh pass (Linux only)",
 		Hidden: true,
-		RunE:   func(*cobra.Command, []string) error { return errors.New("pam-sudo is only for Linux hosts") },
+		RunE:   func(*cli.Command, []string) error { return errors.New("pam-sudo is only for Linux hosts") },
 	}
 }

@@ -13,20 +13,20 @@ import (
 	"time"
 
 	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/cli"
 	"github.com/shoossh-org/shoossh/internal/entra"
 	"github.com/shoossh-org/shoossh/internal/secret"
 	"github.com/shoossh-org/shoossh/internal/sshcert"
 	"github.com/shoossh-org/shoossh/internal/tray"
-	"github.com/spf13/cobra"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
 func (g *globalFlags) agentStatusPath() string { return filepath.Join(g.dir, "agent-status.json") }
 
-func newAgentCmd(g *globalFlags) *cobra.Command {
+func newAgentCmd(g *globalFlags) *cli.Command {
 	var opts agentOptions
-	cmd := &cobra.Command{
+	cmd := &cli.Command{
 		Use:   "agent",
 		Short: "Run the shoossh SSH agent, renewing the certificate automatically",
 		Long: `Run an SSH agent that offers a shoossh certificate and renews it before it
@@ -44,7 +44,7 @@ Point ssh at the agent:
   Windows:  the tray sets SSH_AUTH_SOCK to the agent's pipe,
             \\.\pipe\shoossh-agent-<your SID>; 'shoossh status' shows it
   Linux:    export SSH_AUTH_SOCK=<socket shown at startup>`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cli.Command, _ []string) error {
 			logger := log.New(cmd.ErrOrStderr(), "shoossh agent: ", log.LstdFlags)
 			return runAgent(cmd.Context(), g, opts, logger, func(address string, _ *agent.Renewer) {
 				fmt.Fprintf(cmd.OutOrStdout(), "SSH_AUTH_SOCK=%s\n", address)
@@ -63,7 +63,7 @@ type agentOptions struct {
 	confirm string // --confirm: all, forwarded or none
 }
 
-func addAgentFlags(cmd *cobra.Command, o *agentOptions) {
+func addAgentFlags(cmd *cli.Command, o *agentOptions) {
 	f := cmd.Flags()
 	f.StringVar(&o.address, "socket", "", `agent address: a named pipe on Windows (default \\.\pipe\shoossh-agent-<your SID>), a Unix socket elsewhere`)
 	f.DurationVar(&o.margin, "renew-before", 15*time.Minute, "how long before the certificate expires to renew it")

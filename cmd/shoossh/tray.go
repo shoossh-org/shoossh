@@ -17,12 +17,12 @@ import (
 
 	"fyne.io/systray"
 	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh-org/shoossh/internal/cli"
 	"github.com/shoossh-org/shoossh/internal/entra"
 	"github.com/shoossh-org/shoossh/internal/keystore"
 	"github.com/shoossh-org/shoossh/internal/session"
 	"github.com/shoossh-org/shoossh/internal/settings"
 	"github.com/shoossh-org/shoossh/internal/tray"
-	"github.com/spf13/cobra"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
@@ -34,10 +34,10 @@ const (
 	trayLogMax       = 1 << 20
 )
 
-func newTrayCmd(g *globalFlags) *cobra.Command {
+func newTrayCmd(g *globalFlags) *cli.Command {
 	var opts agentOptions
 	var quiet bool
-	cmd := &cobra.Command{
+	cmd := &cli.Command{
 		Use:   "tray",
 		Short: "Show shoossh in the notification area, running the agent",
 		Long: `Show an icon in the notification area (system tray) with the agent's state,
@@ -59,7 +59,7 @@ With --quiet-until-set-up, as the Linux package's autostart entry uses, a tray
 with nothing set up doesn't open Settings by itself: it waits for someone to
 choose Settings… or Sign in…. That suits computers where not everyone uses
 shoossh.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cli.Command, _ []string) error {
 			child := isTrayChild()
 			logger, closeLog, err := openTrayLog(g, trayLogEcho(child, cmd.ErrOrStderr()))
 			if err != nil {
