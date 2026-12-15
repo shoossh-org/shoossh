@@ -234,6 +234,8 @@ The first two lines show the state, each with a coloured dot: green when signed 
 
 **Settings** is a native window on Windows. On Linux, which has no GUI toolkit shoossh could use without a large dependency, it's a page in the browser, served on the loopback address at a URL with a fresh secret while it's open. Windows falls back to that page if the window can't open. Both share the same fields and checks.
 
+Both can also be filled in from a **setup file** an administrator hands out: JSON in the same form as `client.json` (`internal/settings/setup.go`). **Import…** opens one, with the Windows Open dialog or a file box on the page, and pasting text that starts with `{` into a text box does the same; on Windows, where a one-line box keeps only the first line of a paste, the whole text is read from the clipboard. Every value is checked as when saving, and unknown names are refused, so a misspelling isn't silently dropped. The form is filled in but not saved, and fields under policy are left alone. Files are limited to 64 KB; UTF-8, with or without a byte-order mark, and UTF-16 (Notepad's "Unicode") are accepted.
+
 **Where settings come from.** Each value is taken from the first of these that sets it:
 
 1. **Your organisation's policy**, shown read-only in Settings. On Windows, string values `TenantId`, `ClientId`, `ApiScope` and `ConfirmLogins` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\shoossh`, set by Group Policy or Intune. Elsewhere, `/etc/shoossh/client.json`, in the same form as the user's file.

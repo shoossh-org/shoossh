@@ -164,9 +164,7 @@ func (t *trayApp) saveSettings(get func(name string) string) (settings.Settings,
 	for k, v := range errs {
 		errs[k] = sentence(v)
 	}
-	typed := settings.Settings{Tenant: get(settings.Tenant), ClientID: get(settings.ClientID),
-		APIScope: get(settings.APIScope), ConfirmLogins: get(settings.ConfirmLogins),
-		PrivilegedRequests: get(settings.PrivilegedRequests)}
+	typed := formSettings(get)
 	if len(errs) > 0 {
 		return typed, errs
 	}
@@ -201,4 +199,97 @@ func sentence(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// formSettings reads the form's values, as typed.
+func formSettings(get func(name string) string) settings.Settings {
+	return settings.Settings{Tenant: get(settings.Tenant), ClientID: get(settings.ClientID),
+		APIScope: get(settings.APIScope), ConfirmLogins: get(settings.ConfirmLogins),
+		PrivilegedRequests: get(settings.PrivilegedRequests)}
+}
+
+// textFields are the form's text boxes, where a setup file can be pasted.
+var textFields = []string{settings.Tenant, settings.ClientID, settings.APIScope}
+
+// pastedSetup finds a text box holding a pasted setup file, rather than a
+// value: the administrator's file, copied from an email. It returns the
+// box's name and its text.
+func pastedSetup(get func(name string) string) (name, text string, ok bool) {
+	for _, n := range textFields {
+		if v := get(n); settings.LooksLikeSetup(v) {
+			return n, v, true
+		}
+	}
+	return "", "", false
+}
+
+// fillFromSetup fills the form from a setup file an administrator handed
+// out (see settings.ParseSetup), without saving: the person checks the
+// values, then saves. typed is what the form holds now; pastedInto, if
+// set, is the box the file was pasted into, which is emptied first. Values
+// the organisation's policy sets stay as they are. It returns the form's
+// new values and a line saying what was filled in; on an error the form
+// stays as it was, apart from the pasted text.
+func fillFromSetup(data []byte, source string, typed settings.Settings, pastedInto string, resolved settings.Resolved) (settings.Settings, string, error) {
+	out := typed
+	set := func(name, v string) {
+		switch name {
+		case settings.Tenant:
+			out.Tenant = v
+		case settings.ClientID:
+			out.ClientID = v
+		case settings.APIScope:
+			out.APIScope = v
+		case settings.ConfirmLogins:
+			out.ConfirmLogins = v
+		case settings.PrivilegedRequests:
+			out.PrivilegedRequests = v
+		}
+	}
+	if pastedInto != "" {
+		set(pastedInto, "")
+	}
+	s, err := settings.ParseSetup(data)
+	if err != nil {
+		return out, "", fmt.Errorf("Couldn't use %s: %v", source, err)
+	}
+	var filled, locked []string
+	for _, f := range []struct{ name, label, v string }{
+		{settings.Tenant, "tenant ID", s.Tenant},
+		{settings.ClientID, "client ID", s.ClientID},
+		{settings.APIScope, "API scope", s.APIScope},
+		{settings.ConfirmLogins, "asking before logins", s.ConfirmLogins},
+		{settings.PrivilegedRequests, "privileged requests", s.PrivilegedRequests},
+	} {
+		switch {
+		case f.v == "":
+		case resolved.Locked(f.name):
+			locked = append(locked, f.label)
+		default:
+			set(f.name, f.v)
+			filled = append(filled, f.label)
+		}
+	}
+	var msg string
+	if len(filled) == 0 {
+		msg = "Your organisation already sets everything in " + source + ", so there was nothing to fill in."
+	} else {
+		msg = "Filled in the " + listWords(filled) + " from " + source + ". Check them, then choose Save and sign in."
+		if len(locked) > 0 {
+			if len(locked) == 1 {
+				msg += " Your organisation sets the " + locked[0] + ", so the file's value for it isn't used."
+			} else {
+				msg += " Your organisation sets the " + listWords(locked) + ", so the file's values for those aren't used."
+			}
+		}
+	}
+	return out, msg, nil
+}
+
+// listWords joins words as in a sentence: "a, b and c".
+func listWords(w []string) string {
+	if len(w) < 2 {
+		return strings.Join(w, "")
+	}
+	return strings.Join(w[:len(w)-1], ", ") + " and " + w[len(w)-1]
 }

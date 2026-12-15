@@ -200,6 +200,8 @@ type settingsDialog struct {
 	font     uintptr
 	bold     uintptr
 	dpi      int32
+	// statusProblem shows build's status line in red.
+	statusProblem bool
 }
 
 var (
@@ -370,7 +372,7 @@ func (d *settingsDialog) scale(v int32) int32 { return v * d.dpi / 96 }
 // Layout, in pixels at 100% scaling.
 const (
 	dlgMargin  = 20
-	dlgWidth   = 460 // of the content
+	dlgWidth   = 480 // of the content
 	dlgGap     = 4
 	dlgSpace   = 14
 	dlgButtonW = 120
@@ -451,12 +453,18 @@ func (d *settingsDialog) build(hwnd windows.HWND, user settings.Settings, errs m
 		y += d.scale(dlgSpace)
 	}
 	if status != "" {
-		text(status, d.bold, "")
+		kind := ""
+		if d.statusProblem {
+			kind = "error"
+		}
+		text(status, d.bold, kind)
 		y += d.scale(dlgSpace)
 	}
-	// Buttons, right-aligned: Save and sign in (the default), Save, Close.
+	// Buttons: Import… on the left; on the right Save and sign in (the
+	// default), Save, Close.
 	bw, bh, gap := d.scale(dlgButtonW), d.scale(dlgButtonH), d.scale(8)
 	bx := x + w - 3*bw - 2*gap
+	d.child(hwnd, "BUTTON", "Import…", wsTabStop, 0, x, y, d.scale(90), bh, idImport, d.font)
 	d.child(hwnd, "BUTTON", "Save and sign in", wsTabStop|bsDefPushButton, 0, bx, y, bw, bh, idOK, d.font)
 	d.child(hwnd, "BUTTON", "Save", wsTabStop, 0, bx+bw+gap, y, bw, bh, idSave, d.font)
 	d.child(hwnd, "BUTTON", "Close", wsTabStop, 0, bx+2*(bw+gap), y, bw, bh, idCancel, d.font)
@@ -532,6 +540,15 @@ func (d *settingsDialog) save(hwnd windows.HWND, signIn bool) {
 	for i, f := range d.fields {
 		values[f.Name] = d.value(i)
 	}
+	if name, _, ok := pastedSetup(func(name string) string { return values[name] }); ok {
+		// A setup file pasted into a box: fill the form in, don't save.
+		for i, f := range d.fields {
+			if f.Name == name {
+				d.pasted(hwnd, i)
+			}
+		}
+		return
+	}
 	typed, errs := d.t.saveSettings(func(name string) string { return values[name] })
 	if len(errs) > 0 {
 		d.build(hwnd, typed, errs, "")
@@ -564,7 +581,21 @@ func dialogProc(hwnd windows.HWND, msg uint32, wparam, lparam uintptr) uintptr {
 		case idCancel:
 			procDestroyWindow.Call(uintptr(hwnd))
 			return 0
+		case idImport:
+			d.importFile(hwnd)
+			return 0
 		}
+		// A box changed: if a setup file was pasted into it, fill the form
+		// in, once the box has finished with the paste.
+		if id := int(wparam & 0xffff); wparam>>16&0xffff == enChange && id >= idField && id < idField+len(d.fields) {
+			i := id - idField
+			if d.fields[i].Choices == nil && settings.LooksLikeSetup(d.value(i)) {
+				procPostMessageW.Call(uintptr(hwnd), wmPasteFill, uintptr(i), 0)
+			}
+		}
+	case wmPasteFill:
+		d.pasted(hwnd, int(wparam))
+		return 0
 	case dmGetDefID: // Enter presses Save and sign in
 		return dcHasDefID<<16 | idOK
 	case wmCtlColorStatic:

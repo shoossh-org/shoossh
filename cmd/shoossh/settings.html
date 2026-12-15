@@ -57,7 +57,7 @@
   {{if .Done}}
   <p>You can close this page.</p>
   {{else}}
-  <form method="post" action="{{.Action}}">
+  <form method="post" action="{{.Action}}" enctype="multipart/form-data">
     {{range .Fields}}
     <label for="{{.Name}}">{{.Label}}</label>
     {{if .Choices}}
@@ -75,6 +75,12 @@
     <div class="buttons">
       <button class="primary" name="action" value="save-sign-in">Save and sign in</button>
       <button name="action" value="save">Save</button>
+    </div>
+    <label for="setup">Setup file from your administrator</label>
+    <input id="setup" name="setup" type="file" accept=".json,application/json,text/plain">
+    <p class="hint">Fills in the boxes above from the file; check them, then save. You can also paste the file's text into any of the three boxes.</p>
+    <div class="buttons">
+      <button name="action" value="import">Import</button>
     </div>
   </form>
   {{end}}

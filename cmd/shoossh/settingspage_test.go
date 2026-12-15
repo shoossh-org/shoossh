@@ -5,6 +5,7 @@ package main
 import (
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -183,5 +184,106 @@ func TestSettingsPageAbout(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+}
+
+// postFile posts the form as the page does once it has a file box:
+// multipart, with the setup file.
+func postFile(t *testing.T, u string, form url.Values, name string, file []byte, origin string) (int, string) {
+	t.Helper()
+	var b strings.Builder
+	w := multipart.NewWriter(&b)
+	for k, vs := range form {
+		for _, v := range vs {
+			w.WriteField(k, v)
+		}
+	}
+	if name != "" {
+		fw, _ := w.CreateFormFile("setup", name)
+		fw.Write(file)
+	}
+	w.Close()
+	req, _ := http.NewRequest(http.MethodPost, u, strings.NewReader(b.String()))
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	req.Header.Set("Origin", origin)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+func TestSettingsPageImport(t *testing.T) {
+	_, u, dir := newPage(t, "")
+	pu, _ := url.Parse(u)
+	origin := "http://" + pu.Host
+	scope := "api://" + pageClient + "/ssh.login"
+	file := []byte(`{"tenant_id": "` + pageTenant + `", "client_id": "` + pageClient + `", "api_scope": "` + scope + `"}`)
+
+	// Import fills the boxes and says so, but saves nothing.
+	code, body := postFile(t, u, url.Values{"action": {"import"}, "tenant": {""}}, "shoossh.json", file, origin)
+	if code != 200 || !strings.Contains(body, "Filled in the tenant ID, client ID and API scope from shoossh.json") {
+		t.Fatalf("import: %d\n%s", code, body)
+	}
+	for _, v := range []string{pageTenant, pageClient, scope} {
+		if !strings.Contains(body, `value="`+v+`"`) {
+			t.Errorf("box not filled with %s", v)
+		}
+	}
+	if s, _ := settings.ReadUser(dir); s != (settings.Settings{}) {
+		t.Fatalf("import saved: %+v", s)
+	}
+	// Saving the filled-in form, as the browser posts it, saves it.
+	postFile(t, u, url.Values{"action": {"save"}, "tenant": {pageTenant}, "client_id": {pageClient}, "api_scope": {scope}}, "", nil, origin)
+	if s, _ := settings.ReadUser(dir); s.Tenant != pageTenant || s.APIScope != scope {
+		t.Fatalf("save after import: %+v", s)
+	}
+
+	// Pasting the file's text into a box fills all three, keeping what's typed elsewhere.
+	os.Remove(filepath.Join(dir, settings.FileName))
+	partial := `{"client_id": "` + pageClient + `"}`
+	_, body = post(t, u, url.Values{"action": {"save"}, "tenant": {pageTenant}, "api_scope": {partial}}, origin)
+	if !strings.Contains(body, "Filled in the client ID from the pasted text") ||
+		!strings.Contains(body, `value="`+pageClient+`"`) || !strings.Contains(body, `value="`+pageTenant+`"`) ||
+		strings.Contains(body, "{&#34;client_id") {
+		t.Fatalf("paste:\n%s", body)
+	}
+	if s, _ := settings.ReadUser(dir); s != (settings.Settings{}) {
+		t.Fatalf("paste saved: %+v", s)
+	}
+
+	// A bad file says why, and leaves the boxes as they were.
+	_, body = postFile(t, u, url.Values{"action": {"import"}, "tenant": {"typed"}}, "notes.txt", []byte("tenant = contoso"), origin)
+	if !strings.Contains(body, "Couldn&#39;t use notes.txt: it isn&#39;t a shoossh setup file") || !strings.Contains(body, `value="typed"`) {
+		t.Fatalf("bad file:\n%s", body)
+	}
+	// Bad pasted text says why too, and is taken out of the box.
+	_, body = post(t, u, url.Values{"action": {"save"}, "tenant": {pageTenant}, "client_id": {`{"client": "x"}`}}, origin)
+	if !strings.Contains(body, "Couldn&#39;t use the pasted text: it has &#34;client&#34;") ||
+		strings.Contains(body, `value="{`) || !strings.Contains(body, `value="`+pageTenant+`"`) {
+		t.Fatalf("bad paste:\n%s", body)
+	}
+	_, body = postFile(t, u, url.Values{"action": {"import"}}, "", nil, origin)
+	if !strings.Contains(body, "Choose the setup file") {
+		t.Fatalf("no file:\n%s", body)
+	}
+	// Another site can't post a file to it either.
+	if code, _ := postFile(t, u, url.Values{"action": {"import"}}, "shoossh.json", file, "http://evil.example"); code != http.StatusForbidden {
+		t.Fatalf("cross-origin import: %d", code)
+	}
+}
+
+func TestSettingsPageImportPolicy(t *testing.T) {
+	_, u, _ := newPage(t, `{"tenant_id":"`+pageTenant+`"}`)
+	pu, _ := url.Parse(u)
+	other := "cccccccc-3333-4333-8333-333333333333"
+	file := []byte(`{"tenant_id": "` + other + `", "client_id": "` + pageClient + `"}`)
+	_, body := postFile(t, u, url.Values{"action": {"import"}}, "shoossh.json", file, "http://"+pu.Host)
+	if !strings.Contains(body, "Filled in the client ID from shoossh.json") ||
+		!strings.Contains(body, "Your organisation sets the tenant ID, so the file&#39;s value for it isn&#39;t used") ||
+		strings.Contains(body, other) {
+		t.Fatalf("policy:\n%s", body)
 	}
 }

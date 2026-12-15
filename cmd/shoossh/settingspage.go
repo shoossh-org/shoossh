@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"html/template"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -178,10 +179,24 @@ func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path 
 			http.Error(w, "wrong origin", http.StatusForbidden)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-		if err := r.ParseForm(); err != nil {
+		// Room for a setup file, and the form around it.
+		r.Body = http.MaxBytesReader(w, r.Body, settings.SetupMax+16<<10)
+		if err := r.ParseMultipartForm(settings.SetupMax + 16<<10); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 			http.Error(w, "bad form", http.StatusBadRequest)
 			return
+		} else if err != nil {
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "bad form", http.StatusBadRequest)
+				return
+			}
+		}
+		if filled, msg, problem, ok := p.importSetup(r); ok {
+			// Filled in from a setup file, not saved: the person checks first.
+			user, view.Saved = filled, msg
+			if problem != "" {
+				view.Problems = append(view.Problems, problem)
+			}
+			break
 		}
 		user, errs = p.save(r)
 		if len(errs) == 0 {
@@ -209,6 +224,39 @@ func (p *settingsPage) serve(w http.ResponseWriter, r *http.Request, host, path 
 	if err := settingsTemplate.Execute(w, view); err != nil {
 		p.t.logger.Printf("settings: %v", err)
 	}
+}
+
+// importSetup handles a setup file: chosen with Import, or pasted into a
+// box. ok is false when the form has none, and should be saved as usual.
+// It returns the form's new values, what was filled in, or the problem.
+func (p *settingsPage) importSetup(r *http.Request) (filled settings.Settings, msg, problem string, ok bool) {
+	typed := formSettings(r.PostForm.Get)
+	resolved, _ := settings.Load(p.t.g.dir)
+	var data []byte
+	var source, pastedInto string
+	if r.PostForm.Get("action") == "import" {
+		f, hdr, err := r.FormFile("setup")
+		if err != nil {
+			return typed, "", "Choose the setup file from your administrator first, then Import.", true
+		}
+		defer f.Close()
+		data, err = io.ReadAll(io.LimitReader(f, settings.SetupMax+1))
+		if err != nil {
+			return typed, "", "Couldn't read the file: " + err.Error(), true
+		}
+		source = filepath.Base(hdr.Filename)
+	} else if name, text, found := pastedSetup(r.PostForm.Get); found {
+		data, source, pastedInto = []byte(text), "the pasted text", name
+	} else {
+		return typed, "", "", false
+	}
+	out, msg, err := fillFromSetup(data, source, typed, pastedInto, resolved)
+	if err != nil {
+		p.t.logger.Printf("settings: %v", err)
+		return out, "", err.Error(), true
+	}
+	p.t.logger.Printf("settings: filled in from %s", source)
+	return out, msg, "", true
 }
 
 // save checks and saves the form; see saveSettings.

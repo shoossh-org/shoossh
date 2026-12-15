@@ -36,6 +36,8 @@ The installer:
 
 The first time the tray app starts, it opens its **Settings** window. Enter the tenant ID, client ID and API scope, then choose **Save and sign in**. Microsoft's sign-in page opens: sign in with your work account.
 
+If your administrator gave you a [setup file](#setup-file), choose **Import…** and open it instead of typing the values. If they sent its text in an email or a chat, copy all of it and paste it into any of the three boxes. Either way, the boxes are filled in for you to check before you choose **Save and sign in**.
+
 The shoossh icon in the notification area turns green when you're signed in and have a current pass. Right-click it to see who you're signed in as, open **Settings…**, **Sign in…** or **Sign out**, or open the log.
 
 ### Connect
@@ -50,6 +52,8 @@ To install with the settings already filled in, pass them to the installer. They
 ```
 msiexec /i shoossh-<version>-x64.msi /qn TENANT=<tenant-id> CLIENT_ID=<client-id> API_SCOPE=api://<application-id>/ssh.login
 ```
+
+Or send people a [setup file](#setup-file) to import in Settings.
 
 To set values users can't change, use Group Policy or Intune instead. Set the string values `TenantId`, `ClientId` and `ApiScope` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\shoossh`; the Settings page then shows them as read-only. `ConfirmLogins` (`all`, `forwarded-or-unspecified`, `forwarded` or `none`) makes everyone [confirm logins](#confirming-logins).
 
@@ -152,6 +156,8 @@ Instead of the Settings page (it opens in your browser on Linux) or command-line
 }
 ```
 
+On the Settings page, **Import** fills the boxes in from a [setup file](#setup-file), and so does pasting its text into one of them.
+
 ### Connect
 
 Point `ssh` at the agent. Add this to `~/.profile` or your shell's startup file:
@@ -161,6 +167,24 @@ export SSH_AUTH_SOCK=~/.config/shoossh/agent.sock
 ```
 
 Then `ssh <account>@<server>`.
+
+## Setup file
+
+To save people typing three long IDs, an administrator can hand out a small setup file, `shoossh.json`, by email, chat or a shared folder:
+
+```json
+{
+  "tenant_id": "<tenant-id>",
+  "client_id": "<client-id>",
+  "api_scope": "api://<application-id>/ssh.login"
+}
+```
+
+It can also suggest `confirm_logins` and `privileged_requests`, with the values described under [Confirming logins](#confirming-logins) and [Privileged access](#privileged-access). It's the same form as `/etc/shoossh/client.json`.
+
+In **Settings**, **Import…** (Windows) or **Import** (Linux) opens the file, or the person pastes its text into any of the three boxes. shoossh checks every value, fills the boxes in, and saves nothing until the person chooses **Save** or **Save and sign in**. Values set by your organisation's policy stay as they are. A misspelt name or a malformed ID is refused, with the reason, rather than half-used.
+
+The file holds no secrets: the IDs only say which tenant and app to sign in to, and anyone in your organisation could find them. It's safe to email.
 
 ## Check that it works
 
