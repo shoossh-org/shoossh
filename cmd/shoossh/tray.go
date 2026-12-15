@@ -73,7 +73,9 @@ shoossh.`,
 					return nil
 				}
 				defer release()
-				return watchTray(logger, runTrayChild, time.Sleep, time.Now)
+				logger.Printf("watchdog starting: shoossh %s", currentBuild())
+				errOut := trayChildErrors(logger)
+				return watchTray(logger, func() (int, error) { return runTrayChild(errOut) }, time.Sleep, time.Now)
 			}
 			recordCrashes(g, logger)
 			ctx, cancel := context.WithCancel(cmd.Context())

@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -17,8 +18,7 @@ import (
 // child process, and starts it again if it stops unexpectedly. Nothing else
 // would: the logon Run entry starts it once.
 const (
-	trayChildEnv       = "SHOOSSH_TRAY_CHILD" // set in the child, so it doesn't start a watchdog of its own
-	trayRestartDelay   = 5 * time.Second      // longer than taskkill /F /IM takes to stop the watchdog too
+	trayRestartDelay   = 5 * time.Second // longer than taskkill /F /IM takes to stop the watchdog too
 	trayCrashWindow    = 10 * time.Minute
 	trayCrashesAllowed = 5 // within trayCrashWindow; then it gives up
 )
@@ -60,18 +60,18 @@ func watchTray(logger *log.Logger, run func() (int, error), sleep func(time.Dura
 }
 
 // runTrayChild starts this program again, with the same arguments, as the
-// watched tray, and waits for it. It returns the exit code.
-func runTrayChild() (int, error) {
+// watched tray, and waits for it. It returns the exit code. What the tray
+// writes to stderr, such as why it couldn't start, goes to errOut.
+func runTrayChild(errOut io.Writer) (int, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return 0, err
 	}
 	cmd := exec.Command(exe, os.Args[1:]...)
 	cmd.Env = append(os.Environ(), trayChildEnv+"=1")
+	cmd.Stderr = errOut
 	if runtime.GOOS != "windows" {
-		// Started from a terminal, show the tray's log there too. A Windows
-		// tray is a GUI program: it has no stderr to pass on.
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		cmd.Stdout = os.Stdout
 	}
 	if err := cmd.Start(); err != nil {
 		return 0, err
@@ -82,6 +82,16 @@ func runTrayChild() (int, error) {
 		return exit.ExitCode(), nil
 	}
 	return 0, err
+}
+
+// trayChildErrors is where the tray's stderr goes: on Windows, a GUI
+// program, the watchdog's log, as nothing else would show it; elsewhere the
+// watchdog's own stderr, as the tray logs to tray.log itself.
+func trayChildErrors(logger *log.Logger) io.Writer {
+	if runtime.GOOS == "windows" {
+		return logger.Writer()
+	}
+	return os.Stderr
 }
 
 // isTrayChild says whether this process is the tray a watchdog started, and

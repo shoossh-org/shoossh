@@ -136,7 +136,7 @@ func TestRunTrayChild(t *testing.T) {
 	saved := os.Args
 	os.Args = []string{saved[0], "-test.run=^TestRunTrayChild$"}
 	defer func() { os.Args = saved }()
-	code, err := runTrayChild()
+	code, err := runTrayChild(os.Stderr)
 	if err != nil || code != 3 {
 		t.Fatalf("runTrayChild = %d, %v; want exit code 3 (child saw %s=1)", code, err, trayChildEnv)
 	}

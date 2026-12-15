@@ -41,11 +41,21 @@ func main() {
 		// shoossh-tray.exe, started at logon: the tray is its default command.
 		root.SetArgs(append([]string{"tray"}, args...))
 	}
+	// A tray the watchdog started reports to the watchdog's log; any other
+	// tray program, started by a double-click or at logon, has only a
+	// message box to say why it failed.
+	spawned := os.Getenv(trayChildEnv) == "1"
 	if err := root.ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "shoossh:", err)
+		if isTrayBinary(os.Args[0]) && !spawned {
+			showStartupError(err.Error())
+		}
 		os.Exit(1)
 	}
 }
+
+// trayChildEnv is set in a tray started by the tray's watchdog.
+const trayChildEnv = "SHOOSSH_TRAY_CHILD"
 
 // isTrayBinary reports whether the program is called shoossh-tray, as the
 // Windows GUI build is.
