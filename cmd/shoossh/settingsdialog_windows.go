@@ -202,6 +202,9 @@ type settingsDialog struct {
 	dpi      int32
 	// statusProblem shows build's status line in red.
 	statusProblem bool
+	// building is set while build makes the controls: a box given its
+	// text as it's made reports the change before it's in controls.
+	building bool
 }
 
 var (
@@ -386,6 +389,8 @@ func (d *settingsDialog) build(hwnd windows.HWND, user settings.Settings, errs m
 	for _, c := range d.children {
 		procDestroyWindow.Call(uintptr(c))
 	}
+	d.building = true
+	defer func() { d.building = false }()
 	d.children, d.controls = nil, nil
 	d.errors, d.grey = map[windows.HWND]bool{}, map[windows.HWND]bool{}
 
@@ -587,7 +592,8 @@ func dialogProc(hwnd windows.HWND, msg uint32, wparam, lparam uintptr) uintptr {
 		}
 		// A box changed: if a setup file was pasted into it, fill the form
 		// in, once the box has finished with the paste.
-		if id := int(wparam & 0xffff); wparam>>16&0xffff == enChange && id >= idField && id < idField+len(d.fields) {
+		if id := int(wparam & 0xffff); wparam>>16&0xffff == enChange && !d.building &&
+			id >= idField && id < idField+min(len(d.fields), len(d.controls)) {
 			i := id - idField
 			if d.fields[i].Choices == nil && settings.LooksLikeSetup(d.value(i)) {
 				procPostMessageW.Call(uintptr(hwnd), wmPasteFill, uintptr(i), 0)

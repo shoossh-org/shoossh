@@ -157,7 +157,7 @@ func (d *settingsDialog) importFile(hwnd windows.HWND) {
 // A one-line box keeps only the first line of what's pasted, so the whole
 // text comes from the clipboard when that holds a setup file too.
 func (d *settingsDialog) pasted(hwnd windows.HWND, i int) {
-	if i < 0 || i >= len(d.fields) || d.fields[i].Choices != nil {
+	if d.building || i < 0 || i >= min(len(d.fields), len(d.controls)) || d.fields[i].Choices != nil {
 		return
 	}
 	text := d.value(i)
