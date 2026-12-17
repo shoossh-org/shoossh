@@ -30,7 +30,7 @@ The only trust is between Entra and the server (the amber arrow). Nothing your c
 - **Entra's sign-in rules apply:** MFA, compliant devices, sign-in frequency. Often there's no prompt at all, if the browser is already signed in.
 - **Nothing long-lived to steal.** On Windows the key is made inside the computer's TPM chip and can't be copied off it.
 - **Central control.** Disable an account or remove an app role, and new logins stop within the hour on every server. Roles can be time-limited with Privileged Identity Management.
-- **Privileged access only when you mean it.** Servers can mark `root` and root-equivalent accounts as privileged. Each such login, and each `sudo` without a password, then needs your OK in a pop-up, unless you've switched privileged access on in the tray for a while.
+- **Privileged access only when you mean it.** Logins to `root` and other powerful accounts can need a separate Entra role and your OK each time; see [Privileged access](#privileged-access).
 - **A clear record.** Every login is logged with the person's Entra identity and where they came from, even when several people share `root`.
 - **Nothing new to learn.** Both ends use standard OpenSSH. People keep typing `ssh root@server`, and PuTTY and WinSCP work as before.
 
@@ -41,7 +41,27 @@ Nobody can log in until a server has a grant for them. A grant names one person,
 - **System-wide grants**, managed by the server's administrator, cover any account on the server.
 - **User-managed grants** let people manage access to their own account, as they do today with `~/.ssh/authorized_keys`. An administrator can turn these off.
 
-A server can also require an Entra app role on top of any grant, limit which accounts shoossh may reach, and mark grants as privileged. shoossh only adds checks: `sshd`'s own rules, such as `PermitRootLogin`, `AllowUsers` and `DenyGroups`, still apply. [Installing the server](docs/server_installation.md#3-grant-access) shows how.
+A server can also require an Entra app role on top of any grant, and limit which accounts shoossh may reach. shoossh only adds checks: `sshd`'s own rules, such as `PermitRootLogin`, `AllowUsers` and `DenyGroups`, still apply. [Installing the server](docs/server_installation.md#3-grant-access) shows how.
+
+## Privileged access
+
+A grant says who may log in as which account. Privileged access is an extra step for the accounts that matter most, so that being granted `root` doesn't mean every login to it happens without a second thought.
+
+**Which logins are privileged.** The server decides:
+
+- `root` and other system accounts;
+- accounts in groups that give root without a password, such as `docker` and `lxd`;
+- accounts or grants the administrator marks as privileged;
+- `sudo` without a password, when the server has the `shoossh-sudo` package installed.
+
+Membership of `sudo`, `wheel` or `adm` doesn't count by default: what an account may do once logged in is for `sudoers` to decide, not shoossh.
+
+**What a privileged request needs.**
+
+- **An Entra app role**, such as `SSH.Privileged`, as well as the grant. It's assigned per person, so it can be time-limited with Privileged Identity Management and withdrawn everywhere at once.
+- **The person's OK.** Their shoossh asks with a pop-up for each request, such as *Log in as root on web1, with privileged access*. When there's a lot to do, they can switch privileged access on in the tray for 15 minutes, 1 hour or 4 hours, and it stops asking until then. Settings, or the organisation's policy, can instead make it always ask, or refuse privileged requests outright.
+
+If shoossh can't approve a `sudo` request, `sudo` asks for the password as before, so installing it can't lock anyone out. [Installing the server](docs/server_installation.md) covers the server side, and [the shoossh tray](docs/shoossh-tray.md#privileged-access) the person's side.
 
 ## Setting it up
 
