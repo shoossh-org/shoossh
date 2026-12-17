@@ -16,13 +16,26 @@ import (
 // ErrNoUser means there is no such user.
 var ErrNoUser = errors.New("no such user")
 
-// Lookup returns a user's home directory and uid. It asks getent, so users
-// from LDAP, SSSD and other NSS sources are found even though shoossh is
-// built without cgo, and falls back to /etc/passwd where there's no getent.
-// getent runs with an empty environment.
+// Entry is what shoossh uses of a user's passwd entry.
+type Entry struct {
+	Home  string
+	UID   int
+	GECOS string // the whole field; empty where only os/user could be asked
+}
+
+// Lookup returns a user's home directory and uid. See Passwd.
 func Lookup(name string) (home string, uid int, err error) {
+	e, err := Passwd(name)
+	return e.Home, e.UID, err
+}
+
+// Passwd returns a user's passwd entry. It asks getent, so users from LDAP,
+// SSSD and other NSS sources are found even though shoossh is built without
+// cgo, and falls back to os/user where there's no getent, which gives no
+// GECOS. getent runs with an empty environment.
+func Passwd(name string) (Entry, error) {
 	if !ValidUser(name) {
-		return "", 0, fmt.Errorf("invalid user name %q", name)
+		return Entry{}, fmt.Errorf("invalid user name %q", name)
 	}
 	for _, getent := range []string{"/usr/bin/getent", "/bin/getent"} {
 		if _, err := os.Stat(getent); err != nil {
@@ -35,32 +48,32 @@ func Lookup(name string) (home string, uid int, err error) {
 		out, err := cmd.Output()
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 2 {
-			return "", 0, ErrNoUser
+			return Entry{}, ErrNoUser
 		}
 		if err != nil {
-			return "", 0, fmt.Errorf("getent passwd %s: %w", name, err)
+			return Entry{}, fmt.Errorf("getent passwd %s: %w", name, err)
 		}
 		// name:password:uid:gid:gecos:home:shell
 		f := strings.Split(string(bytes.TrimSpace(out)), ":")
 		if len(f) != 7 || f[0] != name {
-			return "", 0, fmt.Errorf("getent passwd %s: unexpected output", name)
+			return Entry{}, fmt.Errorf("getent passwd %s: unexpected output", name)
 		}
 		uid, err := strconv.Atoi(f[2])
 		if err != nil {
-			return "", 0, fmt.Errorf("getent passwd %s: bad uid", name)
+			return Entry{}, fmt.Errorf("getent passwd %s: bad uid", name)
 		}
-		return f[5], uid, nil
+		return Entry{Home: f[5], UID: uid, GECOS: f[4]}, nil
 	}
 	u, err := user.Lookup(name)
 	var unknown user.UnknownUserError
 	if errors.As(err, &unknown) {
-		return "", 0, ErrNoUser
+		return Entry{}, ErrNoUser
 	}
 	if err != nil {
-		return "", 0, err
+		return Entry{}, err
 	}
-	uid, err = strconv.Atoi(u.Uid)
-	return u.HomeDir, uid, err
+	uid, err := strconv.Atoi(u.Uid)
+	return Entry{Home: u.HomeDir, UID: uid}, err
 }
 
 // ReadUser reads name's authorized_identities file.

@@ -25,6 +25,7 @@ const DefaultConfigPath = "/etc/shoossh/verifier.conf"
 //	allow     <unix-user> [options] <tenant-id>:<object-id> <upn>  (repeatable)
 //	authorized_identities yes                              (default; or no)
 //	identities_helper /usr/libexec/shoossh/read-identities (default)
+//	gecos_identities no                                    (default; or yes)
 //	require_role <app role>                                (optional, repeatable)
 //	upn_change_role <app role>                             (optional, repeatable)
 //	login_group <group>                                    (optional, repeatable)
@@ -60,6 +61,14 @@ const DefaultConfigPath = "/etc/shoossh/verifier.conf"
 // Without it, the verifier reads the file itself, which works where the
 // shoossh user can.
 //
+// With gecos_identities yes, an account's passwd entry can also say whose
+// it is: tid=<tenant-id> oid=<object-id> upn=<upn> in the GECOS field's
+// fifth, "other", subfield, as a directory publishing Entra users as POSIX
+// accounts writes it (see GECOSRule). It is a grant like the others, for
+// hosts that trust that directory. Only root may change the other subfield
+// of a local account (chfn -o), but whoever writes the directory decides
+// who may log in, so it is off by default.
+//
 // Two restrictions limit which accounts shoossh may log in to at all,
 // whatever the grants say. With login_group, the account must be a member
 // of one of the groups: a host-side opt-in. With privileged_role, logging
@@ -87,6 +96,8 @@ type Config struct {
 	AuthorizedIdentities bool
 	// IdentitiesHelper reads a user's file as root, through sudo.
 	IdentitiesHelper string
+	// GECOSIdentities turns grants from the account's GECOS field on.
+	GECOSIdentities bool
 	// RequireRoles: if set, the token must hold at least one of these app
 	// roles.
 	RequireRoles []string
@@ -208,6 +219,15 @@ func ParseConfig(r io.Reader) (*Config, error) {
 				c.AuthorizedIdentities = false
 			default:
 				return nil, fmt.Errorf("line %d: authorized_identities is yes or no", n)
+			}
+		case "gecos_identities":
+			switch f[1] {
+			case "yes":
+				c.GECOSIdentities = true
+			case "no":
+				c.GECOSIdentities = false
+			default:
+				return nil, fmt.Errorf("line %d: gecos_identities is yes or no", n)
 			}
 		case "identities_helper":
 			if !strings.HasPrefix(f[1], "/") {

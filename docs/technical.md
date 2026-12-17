@@ -359,12 +359,12 @@ log      /var/log/shoossh.log
 cache    /var/cache/shoossh
 ```
 
-For users' own `authorized_identities` files, install the helper and the sudo rule (from `packaging/debian/sudoers`; check it with `visudo -cf` first):
+For users' own `authorized_identities` files, install the helper and the sudo rule (from `debian/sudoers.d/shoossh`; check it with `visudo -cf` first):
 
 ```
 go build -o read-identities ./cmd/shoossh-read-identities
 sudo install -D -o root -g root -m 755 read-identities /usr/libexec/shoossh/read-identities
-sudo install -o root -g root -m 440 packaging/debian/sudoers /etc/sudoers.d/shoossh
+sudo install -o root -g root -m 440 debian/sudoers.d/shoossh /etc/sudoers.d/shoossh
 ```
 
 Then add to `/etc/ssh/sshd_config` and reload `sshd`:
@@ -417,6 +417,14 @@ A login through such a grant counts as privileged whatever the account (`privile
 The rules are those of `sshd`'s `StrictModes`: the home folder, `.shoossh` and the file must be owned by the user or root and not writable by group or others, and `.shoossh` and the file can't be symlinks. Otherwise the file is ignored, and the log says why. Lines that aren't identities are skipped and reported by line number, without their contents. `authorized_identities no` in `verifier.conf` turns these files off.
 
 The verifier never runs as root; it refuses to. Home folders are often private (`/root` always is), so it reads these files through a separate, small helper, `/usr/libexec/shoossh/read-identities`, which `/etc/sudoers.d/shoossh` lets the `shoossh` user run as root. The helper takes only a user name, looks the user up with `getent`, opens each folder with `O_NOFOLLOW` and checks it on the open file, so nothing can be swapped in between the check and the read, and prints only the valid identity and UPN pairs. It never handles tokens, keys or the network, and the verifier checks its output again. The verifier only runs it, and only looks up the account's uid and groups, once the token has passed every check that needs nothing from the host: its signature, issuer, tenant, audience, expiry, scope and key binding, and any required role. So a certificate carrying a junk token never makes the host run sudo or look anyone up. Without sudo, the verifier reads the file itself, which works when the `shoossh` user can.
+
+**Grants from the directory (GECOS).** Where accounts come from a directory that publishes Entra users as POSIX accounts, such as entra-ldap, the account itself can say whose it is. With `gecos_identities yes` in `verifier.conf` (off by default), the verifier reads the account's passwd entry with `getent passwd <account>`, and takes a grant from the fifth, "other", subfield of its GECOS field:
+
+```
+alice:x:1001:1001:Alice Example,,,,tid=<tenant-id> oid=<object-id> upn=alice@example.com:/home/alice:/bin/bash
+```
+
+The three words can come in any order, among others, which are ignored. Like any grant it needs the identity and the UPN, and the token's UPN must match unless it holds an `upn_change_role`. A mapping that lacks one of them, names one twice, or names another tenant grants nothing, and the log says why. The log and `SHOOSSH_GRANT` name it as `GECOS of alice`. Whoever writes the directory decides who may log in, so turn it on only on hosts that trust it. Only root can change a local account's other subfield (`chfn -o`), and `dpkg-reconfigure shoossh-verifier` keeps the setting. As with the files above, the verifier looks the account up only once the token has passed.
 
 **Limiting which accounts shoossh can reach.** Two optional settings apply before any grant counts, so a grant alone can't reach an account the host hasn't opened up:
 

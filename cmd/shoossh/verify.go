@@ -122,6 +122,15 @@ func newVerifier(cfg *verify.Config, logger *log.Logger, who string) *verify.Ver
 	v := verify.New(cfg)
 	v.Lookup = func(ctx context.Context, user string) ([]verify.UserRule, *verify.Account) {
 		rules, notes := userRules(ctx, cfg, user)
+		if cfg.GECOSIdentities {
+			rule, note := gecosRule(cfg, user)
+			if rule != nil {
+				rules = append(rules, *rule)
+			}
+			if note != "" {
+				notes = append(notes, note)
+			}
+		}
 		var account *verify.Account
 		if cfg.NeedsAccount() {
 			var err error
@@ -192,6 +201,9 @@ func printConfigSummary(out io.Writer, path string, c *verify.Config) {
 	} else {
 		fmt.Fprintln(out, "  UPN check:  on, with no upn_change_role to relax it")
 	}
+	if c.GECOSIdentities {
+		fmt.Fprintln(out, "  GECOS:      grants from tid= oid= upn= in each account's GECOS other field")
+	}
 	if c.AuthorizedIdentities {
 		fmt.Fprintf(out, "  per-user:   ~/.shoossh/authorized_identities, read through sudo %s\n", c.IdentitiesHelper)
 	} else {
@@ -209,6 +221,28 @@ func verifyLogger(stderr io.Writer, path string) *log.Logger {
 		}
 	}
 	return log.New(w, "shoossh verify: ", log.LstdFlags)
+}
+
+// lookupPasswd finds an account's passwd entry; a variable for tests.
+var lookupPasswd = authid.Passwd
+
+// gecosRule reads the grant in user's GECOS field, for gecos_identities.
+// note says why there is none, for the log, when that's worth saying.
+func gecosRule(cfg *verify.Config, user string) (*verify.UserRule, string) {
+	e, err := lookupPasswd(user)
+	if err != nil {
+		return nil, "GECOS: " + err.Error()
+	}
+	rule, ok, err := verify.GECOSRule(user, e.GECOS)
+	switch {
+	case err != nil:
+		return nil, err.Error() + "; ignored"
+	case !ok:
+		return nil, ""
+	case rule.Identity.Tenant != cfg.Tenant:
+		return nil, fmt.Sprintf("the GECOS of %s names tenant %s, but this verifier only accepts %s; ignored", user, rule.Identity.Tenant, cfg.Tenant)
+	}
+	return &rule, ""
 }
 
 // loginDefs is where UID_MIN comes from; a variable for tests.
