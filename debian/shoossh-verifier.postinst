@@ -200,6 +200,8 @@ unconfigure_sshd() {
 	fi
 }
 
+#DEBHELPER#
+
 case "$1" in
 configure)
 	if ! getent passwd shoossh >/dev/null; then

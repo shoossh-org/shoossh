@@ -1,0 +1,11 @@
+# Build output of dpkg-buildpackage
+.build/
+.debhelper/
+debhelper-build-stamp
+files
+*.substvars
+*.debhelper
+shoossh/
+shoossh-verifier/
+shoossh-sudo/
+shoossh-sshd-test/

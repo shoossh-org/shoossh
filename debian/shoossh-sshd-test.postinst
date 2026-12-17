@@ -23,4 +23,6 @@ configure|abort-upgrade|abort-deconfigure|abort-remove)
 	;;
 esac
 
+#DEBHELPER#
+
 exit 0

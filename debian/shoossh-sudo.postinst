@@ -29,4 +29,6 @@ if [ "$1" = configure ] && [ -f "$pam" ] && ! grep -qF "$mark" "$pam"; then
 	echo "shoossh-sudo: sudo now accepts a shoossh pass, with privileged access switched on, instead of a password." >&2
 fi
 
+#DEBHELPER#
+
 exit 0

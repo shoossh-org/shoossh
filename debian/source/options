@@ -1,0 +1,12 @@
+# Keep build output and local files out of the source package. .e2e holds
+# a test host key.
+tar-ignore
+tar-ignore = .claude
+tar-ignore = .e2e
+tar-ignore = dist
+tar-ignore = shoossh.exe
+tar-ignore = debian/.build
+# Local files outside git: a binary from 'go build ./cmd/shoossh' at the
+# top, and a scratch script.
+tar-ignore = shoossh/shoossh
+tar-ignore = test-shr.sh

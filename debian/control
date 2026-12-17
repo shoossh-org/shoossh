@@ -1,0 +1,63 @@
+Source: shoossh
+Section: net
+Priority: optional
+Maintainer: David Cureton <david.cureton@dcureton.com>
+Build-Depends: debhelper-compat (= 13),
+               golang-1.26-go:native | golang-go:native (>= 2:1.26~),
+Standards-Version: 4.7.2
+Homepage: https://github.com/shoossh-org/shoossh
+Rules-Requires-Root: no
+
+Package: shoossh
+Architecture: any
+Depends: ${misc:Depends}
+Description: SSH sign-in with proof-of-possession tokens from Microsoft Entra ID
+ shoossh signs you in to Microsoft Entra ID once, keeps short-lived access
+ tokens bound to your key, and presents them to SSH hosts inside SSH
+ certificates, through an SSH agent that renews them automatically. Client
+ and server keep stock OpenSSH.
+ .
+ This package contains the shoossh program, both the client (sign-in,
+ agent, tray) and the host's token verifier. To set up an SSH host to
+ accept shoossh logins, install shoossh-verifier.
+
+Package: shoossh-verifier
+Architecture: all
+Depends: ${misc:Depends}, shoossh (= ${source:Version}), ucf, adduser
+Recommends: openssh-server, sudo
+Description: SSH host setup for shoossh token logins
+ Sets up an SSH host to accept shoossh logins: SSH certificates carrying
+ Microsoft Entra ID access tokens bound to the user's key. It asks for the
+ Entra tenant, the API, and who may log in as which account (each Entra
+ user named by tenant ID and object ID), writes /etc/shoossh/verifier.conf,
+ creates the shoossh system user, and points sshd's AuthorizedKeysCommand
+ at 'shoossh verify'. Users can also list who may log in as them in
+ ~/.shoossh/authorized_identities, read through a small helper that sudo
+ lets the verifier run as root.
+
+Package: shoossh-sudo
+Architecture: all
+Section: admin
+Depends: ${misc:Depends}, shoossh-verifier (= ${source:Version}), sudo, libpam-modules
+Description: sudo without a password, using a shoossh pass
+ Lets sudo accept a shoossh pass instead of the account's password. When
+ someone runs sudo, shoossh asks their SSH agent (forwarded with ssh -A,
+ or local) for its shoossh certificate and checks it as it checks an SSH
+ login to the same account. It must also list the privileged principal,
+ meaning privileged access is switched on in the tray, and its Entra token
+ must hold the privileged role (SSH.Privileged unless the host sets
+ privileged_role). The agent then signs a fresh challenge, and can ask the
+ person with a pop-up first.
+ .
+ It adds one line to /etc/pam.d/sudo, marked "sufficient": when shoossh
+ can't approve, sudo asks for the password as before. Who may use sudo
+ still comes from sudoers.
+
+Package: shoossh-sshd-test
+Architecture: all
+Depends: ${misc:Depends}, shoossh-verifier (= ${source:Version}), openssh-server, init-system-helpers
+Description: shoossh-only SSH server on port 2222, for testing
+ Runs a second sshd, as the shoossh-sshd-test service, on port 2222. It
+ accepts only shoossh logins: no authorized_keys and no passwords. The
+ main sshd on port 22 is left untouched, so testing shoossh can't lock you
+ out of the host. Remove this package when you're done testing.

@@ -8,10 +8,13 @@
 # Usage: packaging/debian/build.sh [architecture...]   (default: this machine's)
 # Needs Go and dpkg-deb; no root. Packages are written to dist/.
 # VERSION overrides the version, which otherwise comes from git.
+# The files it packages live in debian/, which dpkg-buildpackage -us -uc
+# also builds from; this script stays for cross-builds and git-based versions.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 top=$(cd "$here/../.." && pwd)
+deb=$top/debian  # the files shared with dpkg-buildpackage
 dist=$top/dist
 cd "$top"
 
@@ -43,7 +46,7 @@ trap 'rm -rf "$work"' EXIT
 docs() {
 	d=$2/usr/share/doc/$1
 	install -d -m 755 "$d"
-	install -m 644 "$here/copyright" "$d/copyright"
+	install -m 644 "$deb/copyright" "$d/copyright"
 	printf '%s (%s) unstable; urgency=medium\n\n  * Built from %s.\n\n -- %s  %s\n' \
 		"$1" "$VERSION" "$(git rev-parse --short=12 HEAD)" "$maintainer" "$date" |
 		gzip -9n > "$d/changelog.Debian.gz"
@@ -71,7 +74,7 @@ for arch in "$@"; do
 	# Starts the tray when someone logs in to a Linux desktop. TryExec skips
 	# it once the program is removed, as the conffile itself stays.
 	install -d -m 755 "$root/etc/xdg/autostart"
-	install -m 644 "$here/shoossh-tray.desktop" "$root/etc/xdg/autostart/shoossh-tray.desktop"
+	install -m 644 "$deb/shoossh-tray.desktop" "$root/etc/xdg/autostart/shoossh-tray.desktop"
 	echo /etc/xdg/autostart/shoossh-tray.desktop > "$root/DEBIAN/conffiles"
 	chmod 644 "$root/DEBIAN/conffiles"
 	docs shoossh "$root"
@@ -101,10 +104,10 @@ done
 
 root=$work/shoossh-verifier
 install -d -m 755 "$root/DEBIAN" "$root/etc/logrotate.d" "$root/etc/sudoers.d"
-install -m 644 "$here/logrotate" "$root/etc/logrotate.d/shoossh-verifier"
-install -m 440 "$here/sudoers" "$root/etc/sudoers.d/shoossh"
+install -m 644 "$deb/shoossh-verifier.logrotate" "$root/etc/logrotate.d/shoossh-verifier"
+install -m 440 "$deb/sudoers.d/shoossh" "$root/etc/sudoers.d/shoossh"
 install -d -m 755 "$root/etc/shoossh"
-install -m 644 "$here/sshd-banner" "$root/etc/shoossh/sshd-banner"
+install -m 644 "$deb/sshd-banner" "$root/etc/shoossh/sshd-banner"
 for visudo in visudo /usr/sbin/visudo; do
 	if command -v "$visudo" >/dev/null; then
 		"$visudo" -cqf "$root/etc/sudoers.d/shoossh"
@@ -113,9 +116,9 @@ for visudo in visudo /usr/sbin/visudo; do
 done
 docs shoossh-verifier "$root"
 for f in config postinst prerm postrm; do
-	install -m 755 "$here/$f" "$root/DEBIAN/$f"
+	install -m 755 "$deb/shoossh-verifier.$f" "$root/DEBIAN/$f"
 done
-install -m 644 "$here/templates" "$root/DEBIAN/templates"
+install -m 644 "$deb/shoossh-verifier.templates" "$root/DEBIAN/templates"
 printf '%s\n' /etc/logrotate.d/shoossh-verifier /etc/sudoers.d/shoossh /etc/shoossh/sshd-banner > "$root/DEBIAN/conffiles"
 chmod 644 "$root/DEBIAN/conffiles"
 size=$(du -sk --exclude=DEBIAN "$root" | cut -f1)
@@ -149,7 +152,7 @@ root=$work/shoossh-sudo
 install -d -m 755 "$root/DEBIAN"
 docs shoossh-sudo "$root"
 for f in postinst prerm; do
-	install -m 755 "$here/sudo/$f" "$root/DEBIAN/$f"
+	install -m 755 "$deb/shoossh-sudo.$f" "$root/DEBIAN/$f"
 done
 size=$(du -sk --exclude=DEBIAN "$root" | cut -f1)
 cat > "$root/DEBIAN/control" <<EOF
@@ -182,13 +185,13 @@ echo "$dist/shoossh-sudo_${VERSION}_all.deb"
 # shoossh-sshd-test: a second, shoossh-only sshd on port 2222, for testing
 # without risking the main sshd.
 root=$work/shoossh-sshd-test
-t=$here/sshd-test
+t=$deb/sshd-test
 install -d -m 755 "$root/DEBIAN" "$root/etc/shoossh" "$root/usr/lib/systemd/system"
 install -m 644 "$t/sshd-test.conf" "$root/etc/shoossh/sshd-test.conf"
 install -m 644 "$t/shoossh-sshd-test.service" "$root/usr/lib/systemd/system/shoossh-sshd-test.service"
 docs shoossh-sshd-test "$root"
 for f in postinst prerm postrm; do
-	install -m 755 "$t/$f" "$root/DEBIAN/$f"
+	install -m 755 "$deb/shoossh-sshd-test.$f" "$root/DEBIAN/$f"
 done
 echo /etc/shoossh/sshd-test.conf > "$root/DEBIAN/conffiles"
 chmod 644 "$root/DEBIAN/conffiles"

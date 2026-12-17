@@ -1,0 +1,75 @@
+#!/usr/bin/make -f
+# Builds the shoossh packages: dpkg-buildpackage -us -uc
+# Cross-build with -a, e.g. dpkg-buildpackage -us -uc -b -aarm64: Go
+# cross-compiles by itself, so no cross toolchain is needed.
+#
+# Go modules come from vendor/ when it exists (run 'go mod vendor' first
+# for an offline build, as in sbuild or pbuilder); otherwise from the
+# module cache or the Go proxy.
+
+include /usr/share/dpkg/architecture.mk
+include /usr/share/dpkg/pkg-info.mk
+
+# The Go toolchain from golang-1.26-go (trixie-backports), else 'go'.
+GO ?= $(firstword $(wildcard /usr/lib/go-1.26/bin/go) go)
+
+goarch_amd64   = amd64
+goarch_arm64   = arm64
+goarch_armhf   = arm
+goarch_armel   = arm
+goarch_i386    = 386
+goarch_ppc64el = ppc64le
+goarch_riscv64 = riscv64
+goarch_s390x   = s390x
+goarch_loong64 = loong64
+export GOARCH := $(or $(goarch_$(DEB_HOST_ARCH)),$(error unsupported architecture $(DEB_HOST_ARCH)))
+ifeq ($(DEB_HOST_ARCH),armhf)
+export GOARM := 7
+else ifeq ($(DEB_HOST_ARCH),armel)
+export GOARM := 5
+endif
+export GOOS := linux
+export CGO_ENABLED := 0
+# Never download another toolchain: build with the one Build-Depends names.
+export GOTOOLCHAIN := local
+export GOCACHE := $(CURDIR)/debian/.build/go-cache
+
+LDFLAGS := -s -w -buildid= -X main.version=$(DEB_VERSION)
+out := debian/.build/root
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+	rm -rf debian/.build
+
+override_dh_auto_build:
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(out)/usr/bin/shoossh ./cmd/shoossh
+	# The helper the verifier runs as root through sudo: a separate, small
+	# program, so that as little code as possible runs as root.
+	$(GO) build -trimpath -ldflags "-s -w -buildid=" -o $(out)/usr/libexec/shoossh/read-identities ./cmd/shoossh-read-identities
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+ifeq ($(DEB_BUILD_ARCH),$(DEB_HOST_ARCH))
+	$(GO) vet ./...
+	GOOS=windows $(GO) vet ./...
+	$(GO) test -count=1 ./...
+endif
+endif
+
+override_dh_auto_install:
+
+# Already stripped by the Go linker (-s -w): nothing for dwz, strip or
+# dbgsym, and a cross-build needs no cross binutils.
+override_dh_dwz:
+override_dh_strip:
+
+# shoossh-sshd-test's maintainer scripts enable and start the unit
+# themselves; they are shared with packaging/debian/build.sh.
+override_dh_installsystemd:
+
+# Static Go programs (CGO_ENABLED=0): no shared libraries to provide or
+# depend on, and a cross-build needs no cross objdump.
+override_dh_makeshlibs:
+override_dh_shlibdeps:

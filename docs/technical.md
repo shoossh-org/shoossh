@@ -273,6 +273,13 @@ packaging/debian/build.sh amd64 arm64        # writes dist/*.deb; needs Go and d
 sudo apt install ./dist/shoossh_<version>_amd64.deb ./dist/shoossh-verifier_<version>_all.deb
 ```
 
+Or build them the standard Debian way from the `debian/` directory, which writes the packages to the parent folder, versioned from `debian/changelog`. It needs debhelper and Go 1.26 (`golang-1.26-go` from trixie-backports); add `-b -aarm64` to cross-build:
+
+```
+sudo apt install debhelper golang-1.26-go/trixie-backports
+dpkg-buildpackage -us -uc
+```
+
 `shoossh` installs the program as `/usr/bin/shoossh`. `shoossh-verifier` asks about the host: the Entra tenant ID, the API's audiences, optionally the allowed client app IDs, any required app roles, the role that relaxes the UPN check, the login group, the role privileged accounts need, and whether to keep accepting keys in `authorized_keys`. It doesn't ask who may log in: that's up to each account's `~/.shoossh/authorized_identities` (see below), or `allow` lines you add to `verifier.conf` yourself. It checks each answer and asks again if one is invalid. Then it:
 
 - creates the `shoossh` system user, the `shoossh-users` group, `/var/cache/shoossh` and `/var/log/shoossh.log` (rotated weekly);

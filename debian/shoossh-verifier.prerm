@@ -19,4 +19,6 @@ remove|deconfigure)
 	;;
 esac
 
+#DEBHELPER#
+
 exit 0
