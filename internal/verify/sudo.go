@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shoossh-org/shoossh/internal/sshcert"
+	"github.com/shoossh/shoossh/internal/sshcert"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )

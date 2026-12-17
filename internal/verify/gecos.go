@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/shoossh-org/shoossh/internal/authid"
+	"github.com/shoossh/shoossh/internal/authid"
 )
 
 // GECOSRule reads a grant from an account's GECOS field, for

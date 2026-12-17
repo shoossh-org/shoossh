@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/agent"
 )
 
 func TestPrivilegeSwitchesItselfOff(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/secret"
+	"github.com/shoossh/shoossh/internal/secret"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )

@@ -5,7 +5,7 @@ Maintainer: David Cureton <david.cureton@dcureton.com>
 Build-Depends: debhelper-compat (= 13),
                golang-1.26-go:native | golang-go:native (>= 2:1.26~),
 Standards-Version: 4.7.2
-Homepage: https://github.com/shoossh-org/shoossh
+Homepage: https://github.com/shoossh/shoossh
 Rules-Requires-Root: no
 
 Package: shoossh

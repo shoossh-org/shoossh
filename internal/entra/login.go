@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/shoossh-org/shoossh/internal/dpop"
+	"github.com/shoossh/shoossh/internal/dpop"
 )
 
 // defaultCallbackHTML is the page the browser shows after sign-in. It is

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shoossh-org/shoossh/internal/verify"
+	"github.com/shoossh/shoossh/internal/verify"
 )
 
 const (

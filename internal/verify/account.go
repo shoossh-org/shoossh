@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shoossh-org/shoossh/internal/sshcert"
+	"github.com/shoossh/shoossh/internal/sshcert"
 )
 
 // Account is what the verifier knows about the Unix account being logged

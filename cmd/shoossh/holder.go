@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
-	"github.com/shoossh-org/shoossh/internal/dpop"
-	"github.com/shoossh-org/shoossh/internal/entra"
-	"github.com/shoossh-org/shoossh/internal/secret"
-	"github.com/shoossh-org/shoossh/internal/session"
+	"github.com/shoossh/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/dpop"
+	"github.com/shoossh/shoossh/internal/entra"
+	"github.com/shoossh/shoossh/internal/secret"
+	"github.com/shoossh/shoossh/internal/session"
 )
 
 // The refresh token is never written to disk. The running agent holds it in

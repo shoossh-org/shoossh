@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/cli"
-	"github.com/shoossh-org/shoossh/internal/entra"
-	"github.com/shoossh-org/shoossh/internal/session"
-	"github.com/shoossh-org/shoossh/internal/sshcert"
+	"github.com/shoossh/shoossh/internal/cli"
+	"github.com/shoossh/shoossh/internal/entra"
+	"github.com/shoossh/shoossh/internal/session"
+	"github.com/shoossh/shoossh/internal/sshcert"
 	"golang.org/x/crypto/ssh"
 )
 

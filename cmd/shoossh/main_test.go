@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shoossh-org/shoossh/internal/session"
+	"github.com/shoossh/shoossh/internal/session"
 )
 
 // A plain 'shoossh login' keeps the API scope from the last sign-in to the

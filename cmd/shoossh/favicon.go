@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"sync"
 
-	"github.com/shoossh-org/shoossh/internal/tray"
+	"github.com/shoossh/shoossh/internal/tray"
 )
 
 // faviconURI is the icon of shoossh's pages in the browser: the tray's

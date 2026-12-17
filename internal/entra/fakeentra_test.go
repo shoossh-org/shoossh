@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/shoossh-org/shoossh/internal/dpop"
+	"github.com/shoossh/shoossh/internal/dpop"
 )
 
 // fakeEntra is a strict stand-in for the Entra v2 endpoints. It checks PKCE,

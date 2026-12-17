@@ -23,7 +23,7 @@ On Windows, your organisation may already have set these for you.
 
 ### Install
 
-1. Download the installer, `shoossh-<version>-x64.msi`, from the [latest release](https://github.com/shoossh-org/shoossh/releases/latest). To build it yourself instead, use `packaging/windows/build.sh`, which needs `wixl` from msitools (`apt install wixl` on Debian).
+1. Download the installer, `shoossh-<version>-x64.msi`, from the [latest release](https://github.com/shoossh/shoossh/releases/latest). To build it yourself instead, use `packaging/windows/build.sh`, which needs `wixl` from msitools (`apt install wixl` on Debian).
 2. Run it. It installs for your account only, so it doesn't need administrator rights. The MSI isn't code-signed yet, so Windows SmartScreen warns first; choose **More info**, then **Run anyway**.
 
 The installer:
@@ -65,7 +65,7 @@ Install a newer MSI over the old one: it stops the tray, upgrades, and starts it
 
 ### Install
 
-On Debian or Ubuntu, download `shoossh_<version>_amd64.deb`, or `_arm64.deb`, from the [latest release](https://github.com/shoossh-org/shoossh/releases/latest) and install it:
+On Debian or Ubuntu, download `shoossh_<version>_amd64.deb`, or `_arm64.deb`, from the [latest release](https://github.com/shoossh/shoossh/releases/latest) and install it:
 
 ```
 sudo apt install ./shoossh_<version>_amd64.deb

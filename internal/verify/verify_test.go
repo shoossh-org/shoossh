@@ -18,9 +18,9 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/shoossh-org/shoossh/internal/authid"
-	"github.com/shoossh-org/shoossh/internal/dpop"
-	"github.com/shoossh-org/shoossh/internal/sshcert"
+	"github.com/shoossh/shoossh/internal/authid"
+	"github.com/shoossh/shoossh/internal/dpop"
+	"github.com/shoossh/shoossh/internal/sshcert"
 	"golang.org/x/crypto/ssh"
 )
 

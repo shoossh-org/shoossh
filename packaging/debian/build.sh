@@ -87,7 +87,7 @@ Maintainer: $maintainer
 Installed-Size: $size
 Section: net
 Priority: optional
-Homepage: https://github.com/shoossh-org/shoossh
+Homepage: https://github.com/shoossh/shoossh
 Description: SSH sign-in with proof-of-possession tokens from Microsoft Entra ID
  shoossh signs you in to Microsoft Entra ID once, keeps short-lived access
  tokens bound to your key, and presents them to SSH hosts inside SSH
@@ -132,7 +132,7 @@ Depends: shoossh (= $VERSION), debconf (>= 0.5) | debconf-2.0, ucf, adduser
 Recommends: openssh-server, sudo
 Section: net
 Priority: optional
-Homepage: https://github.com/shoossh-org/shoossh
+Homepage: https://github.com/shoossh/shoossh
 Description: SSH host setup for shoossh token logins
  Sets up an SSH host to accept shoossh logins: SSH certificates carrying
  Microsoft Entra ID access tokens bound to the user's key. It asks for the
@@ -164,7 +164,7 @@ Installed-Size: $size
 Depends: shoossh-verifier (= $VERSION), sudo, libpam-modules
 Section: admin
 Priority: optional
-Homepage: https://github.com/shoossh-org/shoossh
+Homepage: https://github.com/shoossh/shoossh
 Description: sudo without a password, using a shoossh pass
  Lets sudo accept a shoossh pass instead of the account's password. When
  someone runs sudo, shoossh asks their SSH agent (forwarded with ssh -A,
@@ -205,7 +205,7 @@ Installed-Size: $size
 Depends: shoossh-verifier (= $VERSION), openssh-server, init-system-helpers
 Section: net
 Priority: optional
-Homepage: https://github.com/shoossh-org/shoossh
+Homepage: https://github.com/shoossh/shoossh
 Description: shoossh-only SSH server on port 2222, for testing
  Runs a second sshd, as the shoossh-sshd-test service, on port 2222. It
  accepts only shoossh logins: no authorized_keys and no passwords. The

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/shoossh-org/shoossh/internal/settings"
+	"github.com/shoossh/shoossh/internal/settings"
 )
 
 // The Settings form's fields and checks, shared by the web page (Linux)

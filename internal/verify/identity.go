@@ -3,7 +3,7 @@ package verify
 import (
 	"strings"
 
-	"github.com/shoossh-org/shoossh/internal/authid"
+	"github.com/shoossh/shoossh/internal/authid"
 )
 
 // Identity is an Entra user, by tenant ID and object ID. See authid.Identity.

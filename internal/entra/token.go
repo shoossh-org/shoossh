@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/dpop"
+	"github.com/shoossh/shoossh/internal/dpop"
 )
 
 // APIToken is an access token for an API, bound to the key.

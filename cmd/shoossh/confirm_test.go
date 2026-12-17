@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/agent"
 	"golang.org/x/crypto/ssh"
 )
 

@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/shoossh-org/shoossh/internal/settings"
+	"github.com/shoossh/shoossh/internal/settings"
 	"io"
 	"io/fs"
 	"os"
@@ -20,13 +20,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
-	"github.com/shoossh-org/shoossh/internal/authid"
-	"github.com/shoossh-org/shoossh/internal/cli"
-	"github.com/shoossh-org/shoossh/internal/dpop"
-	"github.com/shoossh-org/shoossh/internal/entra"
-	"github.com/shoossh-org/shoossh/internal/keystore"
-	"github.com/shoossh-org/shoossh/internal/session"
+	"github.com/shoossh/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/authid"
+	"github.com/shoossh/shoossh/internal/cli"
+	"github.com/shoossh/shoossh/internal/dpop"
+	"github.com/shoossh/shoossh/internal/entra"
+	"github.com/shoossh/shoossh/internal/keystore"
+	"github.com/shoossh/shoossh/internal/session"
 )
 
 type globalFlags struct {

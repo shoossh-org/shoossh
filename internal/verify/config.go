@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shoossh-org/shoossh/internal/authid"
+	"github.com/shoossh/shoossh/internal/authid"
 )
 
 // DefaultConfigPath is where sshd's AuthorizedKeysCommand looks by default.

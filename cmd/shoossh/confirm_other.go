@@ -10,7 +10,7 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/agent"
 )
 
 // askpassPaths are where distributions install an ssh-askpass, tried when

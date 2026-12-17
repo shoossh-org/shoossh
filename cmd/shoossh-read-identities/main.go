@@ -22,7 +22,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/shoossh-org/shoossh/internal/authid"
+	"github.com/shoossh/shoossh/internal/authid"
 )
 
 func main() {

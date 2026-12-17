@@ -1,6 +1,6 @@
 [Unit]
 Description=shoossh test SSH server on port 2222
-Documentation=https://github.com/shoossh-org/shoossh
+Documentation=https://github.com/shoossh/shoossh
 After=network.target auditd.service
 
 [Service]

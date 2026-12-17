@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
-	"github.com/shoossh-org/shoossh/internal/sshcert"
+	"github.com/shoossh/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/sshcert"
 )
 
 // sudoAgent is a real shoossh agent holding a certificate for claims,

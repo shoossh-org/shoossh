@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/settings"
+	"github.com/shoossh/shoossh/internal/settings"
 )
 
 //go:embed settings.html

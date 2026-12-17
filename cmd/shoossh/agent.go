@@ -12,12 +12,12 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
-	"github.com/shoossh-org/shoossh/internal/cli"
-	"github.com/shoossh-org/shoossh/internal/entra"
-	"github.com/shoossh-org/shoossh/internal/secret"
-	"github.com/shoossh-org/shoossh/internal/sshcert"
-	"github.com/shoossh-org/shoossh/internal/tray"
+	"github.com/shoossh/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/cli"
+	"github.com/shoossh/shoossh/internal/entra"
+	"github.com/shoossh/shoossh/internal/secret"
+	"github.com/shoossh/shoossh/internal/sshcert"
+	"github.com/shoossh/shoossh/internal/tray"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )

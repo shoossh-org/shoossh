@@ -11,10 +11,10 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/agent"
 	"os/exec"
 
-	"github.com/shoossh-org/shoossh/internal/tray"
+	"github.com/shoossh/shoossh/internal/tray"
 )
 
 // Windows' notification area wants .ico data.

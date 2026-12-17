@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/dpop"
+	"github.com/shoossh/shoossh/internal/dpop"
 )
 
 const apiScope = "api://shoossh-ssh/ssh.login"

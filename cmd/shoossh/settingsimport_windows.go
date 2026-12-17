@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/shoossh-org/shoossh/internal/settings"
+	"github.com/shoossh/shoossh/internal/settings"
 )
 
 // Filling in Settings from a setup file an administrator handed out: with

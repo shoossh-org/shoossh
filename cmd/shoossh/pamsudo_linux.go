@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/authid"
-	"github.com/shoossh-org/shoossh/internal/cli"
-	"github.com/shoossh-org/shoossh/internal/verify"
+	"github.com/shoossh/shoossh/internal/authid"
+	"github.com/shoossh/shoossh/internal/cli"
+	"github.com/shoossh/shoossh/internal/verify"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 

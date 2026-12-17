@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/authid"
-	"github.com/shoossh-org/shoossh/internal/verify"
+	"github.com/shoossh/shoossh/internal/authid"
+	"github.com/shoossh/shoossh/internal/verify"
 )
 
 // sudo is a variable for tests.

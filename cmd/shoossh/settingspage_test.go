@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shoossh-org/shoossh/internal/settings"
+	"github.com/shoossh/shoossh/internal/settings"
 )
 
 const (

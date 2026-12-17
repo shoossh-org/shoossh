@@ -45,7 +45,7 @@ A server can also require an Entra app role on top of any grant, limit which acc
 
 ## Setting it up
 
-Download the Windows installer, Debian packages and Linux binaries from the [latest release](https://github.com/shoossh-org/shoossh/releases/latest).
+Download the Windows installer, Debian packages and Linux binaries from the [latest release](https://github.com/shoossh/shoossh/releases/latest).
 
 1. **In Entra:** create one app registration, which people sign in with and which your servers accept. See [Registering shoossh](docs/idp_registration.md).
 2. **On each computer:** [install the client](docs/client_installation.md).

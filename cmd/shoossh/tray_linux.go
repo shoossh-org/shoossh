@@ -6,7 +6,7 @@ import (
 	"log"
 	"os/exec"
 
-	"github.com/shoossh-org/shoossh/internal/tray"
+	"github.com/shoossh/shoossh/internal/tray"
 )
 
 // Linux trays (StatusNotifierItem over D-Bus) take PNG.

@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
-	"github.com/shoossh-org/shoossh/internal/cli"
-	"github.com/shoossh-org/shoossh/internal/tray"
+	"github.com/shoossh/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/cli"
+	"github.com/shoossh/shoossh/internal/tray"
 )
 
 // extPrivileged switches privileged access on for a while, or off.

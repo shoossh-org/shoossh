@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
-	"github.com/shoossh-org/shoossh/internal/settings"
+	"github.com/shoossh/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/settings"
 	"golang.org/x/crypto/ssh"
 )
 

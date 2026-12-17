@@ -20,7 +20,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/shoossh-org/shoossh/internal/authid"
+	"github.com/shoossh/shoossh/internal/authid"
 )
 
 // Settings are the values one source gives; empty means not set there.

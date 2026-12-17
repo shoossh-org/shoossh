@@ -5,7 +5,7 @@ package main
 import (
 	"errors"
 
-	"github.com/shoossh-org/shoossh/internal/cli"
+	"github.com/shoossh/shoossh/internal/cli"
 )
 
 func newPAMSudoCmd() *cli.Command {

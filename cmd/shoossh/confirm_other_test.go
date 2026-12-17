@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shoossh-org/shoossh/internal/agent"
+	"github.com/shoossh/shoossh/internal/agent"
 )
 
 func TestZenityArgs(t *testing.T) {
