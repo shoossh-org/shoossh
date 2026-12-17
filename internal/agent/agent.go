@@ -39,6 +39,8 @@ type Agent struct {
 	confirmMode ConfirmMode
 	ask         ConfirmFunc
 	askMu       sync.Mutex
+	// signLog: see SetSignLog.
+	signLog func(SignEvent)
 	// privMode and privOn: see SetPrivileged.
 	privMode PrivilegedMode
 	privOn   func() bool

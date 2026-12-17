@@ -24,9 +24,18 @@ var (
 // idYes is MessageBox's answer for the Yes button.
 const idYes = 6
 
-// askUser shows a Yes/No message box, No by default so a stray Enter
+// askUser asks in shoossh's own dialog, with names in bold, or if that
+// can't open, a message box.
+func askUser(title string, m message, timeout time.Duration) (bool, error) {
+	if ok, err := askDialog(title, m, timeout); err == nil {
+		return ok, nil
+	}
+	return askMessageBox(title, m.plain(), timeout)
+}
+
+// askMessageBox shows a Yes/No message box, No by default so a stray Enter
 // refuses, on top of other windows. No answer within timeout counts as no.
-func askUser(title, text string, timeout time.Duration) (bool, error) {
+func askMessageBox(title, text string, timeout time.Duration) (bool, error) {
 	t, err := windows.UTF16PtrFromString(text)
 	if err != nil {
 		return false, err

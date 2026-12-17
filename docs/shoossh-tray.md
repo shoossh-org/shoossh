@@ -115,7 +115,7 @@ When it asks depends on **Ask before each SSH login** in Settings:
 
 **A forwarded request you didn't start is a warning sign:** someone on that server may be using your connection to log in elsewhere as you. Refuse it, and tell your administrator.
 
-On Linux, the pop-up needs a desktop and the `ssh-askpass` program. Without them, logins that need asking are refused.
+On Linux, the pop-up needs a desktop and `zenity` or `ssh-askpass`. Without them, logins that need asking are refused.
 
 ## Privileged access
 

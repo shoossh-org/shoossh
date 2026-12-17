@@ -224,7 +224,7 @@ shoossh can ask you with a pop-up before it signs each SSH login. Choose under *
 
 The pop-up names the account, and the server when your `~/.ssh/known_hosts` names it, or else its host key fingerprint. **No** is the default button, and no answer within 30 seconds counts as no. Tools that open many connections at once, such as WinSCP or Ansible, ask once per connection.
 
-On Linux the pop-up is the standard `ssh-askpass` dialog: install the `ssh-askpass` package, or point `SSH_ASKPASS` at another one such as `ksshaskpass`. Without one, or without a desktop, logins that need confirming are refused. `shoossh agent --confirm all` sets it on the command line. Where your organisation sets it, the Settings page shows it read-only; otherwise the stricter of the setting and `--confirm` applies.
+The pop-up shows the account and the server in bold. On Linux it uses `zenity` when it's installed, and otherwise the standard `ssh-askpass` dialog, in plain text: install the `zenity` or `ssh-askpass` package. Setting `SSH_ASKPASS`, to `ksshaskpass` for example, picks that program instead. Without either, or without a desktop, logins that need confirming are refused. Every request to sign goes in the agent's log, whether or not you were asked: the account, the server, and whether it was signed. `shoossh agent --confirm all` sets it on the command line. Where your organisation sets it, the Settings page shows it read-only; otherwise the stricter of the setting and `--confirm` applies.
 
 ## Good to know
 

@@ -198,30 +198,72 @@ func (c *conn) Extension(name string, contents []byte) ([]byte, error) {
 	return []byte{agentSuccess}, nil
 }
 
+// SignEvent is what became of one request to sign, for the log.
+type SignEvent struct {
+	Request SignRequest
+	// Asked: the user was asked; Approved: and said yes.
+	Asked, Approved bool
+	// Refused says why the agent refused without asking, or "".
+	Refused string
+	// Err is nil when the agent signed.
+	Err error
+}
+
+// SetSignLog sets a function told about every request to sign, signed or
+// not, once it's done.
+func (a *Agent) SetSignLog(f func(SignEvent)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.signLog = f
+}
+
 // Sign implements agent.Agent.
 func (c *conn) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
 	return c.SignWithFlags(key, data, 0)
 }
 
-// SignWithFlags asks the user first, if the mode says so, or for an added
-// key, if it was added with ssh-add -c. Privileged requests follow the
-// privileged mode instead.
+// SignWithFlags signs, as sign says, and tells the sign log.
 func (c *conn) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
+	var ev SignEvent
+	sig, err := c.sign(key, data, flags, &ev)
+	ev.Err = err
+	c.Agent.mu.RLock()
+	logf := c.Agent.signLog
+	c.Agent.mu.RUnlock()
+	if logf != nil {
+		logf(ev)
+	}
+	return sig, err
+}
+
+// sign asks the user first, if the mode says so, or for an added key, if
+// it was added with ssh-add -c. Privileged requests follow the privileged
+// mode instead. It records what happened in ev.
+func (c *conn) sign(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags, ev *SignEvent) (*ssh.Signature, error) {
 	c.Agent.mu.RLock()
 	mode, ask := c.Agent.confirmMode, c.Agent.ask
 	privMode, privOn, privCert := c.Agent.privMode, c.Agent.privOn, c.Agent.privCert
 	c.Agent.mu.RUnlock()
-	r := c.request(data)
+	ev.Request = c.request(data)
+	r := &ev.Request
+	// approved asks the user, if there's a way to.
+	approved := func() bool {
+		if ask == nil {
+			ev.Refused = "there's no way to ask"
+			return false
+		}
+		ev.Asked = true
+		ev.Approved = c.Agent.approve(ask, *r)
+		return ev.Approved
+	}
 	added, err := c.Agent.signable(key)
 	if err != nil {
 		return nil, err
 	}
 	if added != nil {
 		r.Key = added.info()
-		if added.confirm || needsConfirm(mode, r) {
-			if ask == nil || !c.Agent.approve(ask, r) {
-				return nil, ErrDenied
-			}
+		if (added.confirm || needsConfirm(mode, *r)) && !approved() {
+			return nil, ErrDenied
 		}
 		return signAdded(added, data, flags)
 	}
@@ -230,26 +272,20 @@ func (c *conn) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.Sign
 		r.On = privOn != nil && privOn()
 		switch {
 		case privMode == PrivilegedDeny:
+			ev.Refused = "privileged requests are set to deny"
 			return nil, ErrDenied
 		case privMode == PrivilegedAskWhenOff && r.On:
 			// switched on: no need to ask
 		case c.Certificate() == nil:
 			// nothing to sign with: don't ask for nothing
-		case ask == nil || !c.Agent.approve(ask, r):
+		case !approved():
 			return nil, ErrDenied
 		}
 		return c.Agent.signShoossh(key, data, flags)
 	}
-	if mode != "" && mode != ConfirmNone {
-		if needsConfirm(mode, r) {
-			if c.Certificate() == nil {
-				// Nothing to sign with: don't ask for nothing.
-				return c.Agent.signShoossh(key, data, flags)
-			}
-			if ask == nil || !c.Agent.approve(ask, r) {
-				return nil, ErrDenied
-			}
-		}
+	// With nothing to sign with, don't ask for nothing.
+	if mode != "" && mode != ConfirmNone && needsConfirm(mode, *r) && c.Certificate() != nil && !approved() {
+		return nil, ErrDenied
 	}
 	return c.Agent.signShoossh(key, data, flags)
 }

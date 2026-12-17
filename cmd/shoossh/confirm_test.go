@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"errors"
 	"strings"
 	"testing"
 
@@ -33,33 +34,33 @@ func TestConfirmText(t *testing.T) {
 		return ""
 	}
 	key := &agent.AddedKeyInfo{Comment: "alice@laptop", Type: "ssh-ed25519", Fingerprint: "SHA256:abc"}
-	added := confirmText(agent.SignRequest{User: "git", Login: true, Bound: true, Host: web, Key: key}, names)
+	added := confirmText(agent.SignRequest{User: "git", Login: true, Bound: true, Host: web, Key: key}, names).plain()
 	if !strings.HasPrefix(added, "Log in as git on web1 (SHA256:") ||
 		!strings.Contains(added, "with your key alice@laptop (ssh-ed25519 SHA256:abc)") {
 		t.Errorf("added key:\n%s", added)
 	}
-	local := confirmText(agent.SignRequest{User: "root", Login: true, Bound: true, Host: web}, names)
+	local := confirmText(agent.SignRequest{User: "root", Login: true, Bound: true, Host: web}, names).plain()
 	if !strings.HasPrefix(local, "Log in as root on web1 (SHA256:") || strings.Contains(local, "forwarded") {
 		t.Errorf("local:\n%s", local)
 	}
-	fwd := confirmText(agent.SignRequest{User: "deploy", Login: true, Bound: true, Forwarded: true, Host: web, Via: jump}, names)
+	fwd := confirmText(agent.SignRequest{User: "deploy", Login: true, Bound: true, Forwarded: true, Host: web, Via: jump}, names).plain()
 	if !strings.Contains(fwd, "Log in as deploy on web1") ||
 		!strings.Contains(fwd, "forwarded from the server with host key "+ssh.FingerprintSHA256(jump)) {
 		t.Errorf("forwarded:\n%s", fwd)
 	}
-	putty := confirmText(agent.SignRequest{User: "root", Login: true}, names)
+	putty := confirmText(agent.SignRequest{User: "root", Login: true}, names).plain()
 	if !strings.Contains(putty, "a server the SSH client didn't name") || !strings.Contains(putty, "didn't say whether") {
 		t.Errorf("unbound:\n%s", putty)
 	}
-	sudo := confirmText(agent.SignRequest{Sudo: true, User: "alice", SudoHost: "web1", Bound: true, Forwarded: true, Via: jump}, names)
+	sudo := confirmText(agent.SignRequest{Sudo: true, User: "alice", SudoHost: "web1", Bound: true, Forwarded: true, Via: jump}, names).plain()
 	if !strings.HasPrefix(sudo, "Run sudo as alice on web1, without a password.") || !strings.Contains(sudo, "started this sudo yourself") {
 		t.Errorf("sudo:\n%s", sudo)
 	}
-	priv := confirmText(agent.SignRequest{Login: true, Privileged: true, User: "root", Bound: true, Host: web}, names)
+	priv := confirmText(agent.SignRequest{Login: true, Privileged: true, User: "root", Bound: true, Host: web}, names).plain()
 	if !strings.Contains(priv, "Log in as root on web1") || !strings.Contains(priv, "with privileged access") {
 		t.Errorf("privileged login:\n%s", priv)
 	}
-	other := confirmText(agent.SignRequest{Bound: true}, names)
+	other := confirmText(agent.SignRequest{Bound: true}, names).plain()
 	if !strings.Contains(other, "isn't an SSH login") {
 		t.Errorf("not a login:\n%s", other)
 	}
@@ -108,5 +109,81 @@ func TestConfirmChoices(t *testing.T) {
 	c = confirmList.choices("all", "")
 	if c[0].Label != "Default: only for requests forwarded from a server" || !c[4].Selected || c[0].Selected {
 		t.Errorf("choices = %+v", c)
+	}
+}
+
+// The account and the hosts are bold; the rest isn't.
+func TestConfirmTextBold(t *testing.T) {
+	web, jump := testHostKey(t), testHostKey(t)
+	names := func(k ssh.PublicKey) string {
+		if string(k.Marshal()) == string(web.Marshal()) {
+			return "web1, 192.0.2.10"
+		}
+		return ""
+	}
+	bold := func(m message) []string {
+		var b []string
+		for _, s := range m {
+			if s.bold {
+				b = append(b, s.text)
+			}
+		}
+		return b
+	}
+	m := confirmText(agent.SignRequest{User: "root", Login: true, Bound: true, Forwarded: true, Host: web, Via: jump}, names)
+	if got, want := strings.Join(bold(m), "|"), "root|web1, 192.0.2.10|"+ssh.FingerprintSHA256(jump); got != want {
+		t.Errorf("bold: %q, want %q", got, want)
+	}
+	if got := strings.Join(bold(confirmText(agent.SignRequest{Sudo: true, User: "alice", SudoHost: "db1", Bound: true}, names)), "|"); got != "alice|db1" {
+		t.Errorf("sudo bold: %q", got)
+	}
+	if got := bold(confirmText(agent.SignRequest{Bound: true}, names)); len(got) != 0 {
+		t.Errorf("not a login, yet bold: %q", got)
+	}
+}
+
+// A host names itself in a sudo challenge, so its name is escaped: it
+// can't add markup of its own to the pop-up.
+func TestConfirmTextMarkup(t *testing.T) {
+	m := confirmText(agent.SignRequest{Sudo: true, User: "alice", SudoHost: `db1</b> & <i>"trusted"</i>`, Bound: true}, nil)
+	p := m.pango()
+	if !strings.Contains(p, "<b>alice</b>") || !strings.Contains(p, "<b>db1&lt;/b&gt; &amp; &lt;i&gt;&#34;trusted&#34;&lt;/i&gt;</b>") {
+		t.Errorf("markup: %s", p)
+	}
+	if strings.Count(p, "<b>") != 2 || strings.Count(p, "</b>") != 2 || strings.Contains(p, "<i>") {
+		t.Errorf("the host's name added markup: %s", p)
+	}
+	if !strings.Contains(m.plain(), `on db1</b> & <i>"trusted"</i>, without`) {
+		t.Errorf("plain: %s", m.plain())
+	}
+}
+
+func TestSignLogLines(t *testing.T) {
+	web, jump := testHostKey(t), testHostKey(t)
+	names := func(k ssh.PublicKey) string {
+		if string(k.Marshal()) == string(web.Marshal()) {
+			return "web1"
+		}
+		return ""
+	}
+	fp := ssh.FingerprintSHA256
+	for _, c := range []struct {
+		ev   agent.SignEvent
+		want string
+	}{
+		{agent.SignEvent{Request: agent.SignRequest{User: "root", Login: true, Bound: true, Host: web}},
+			"login as root on web1 (" + fp(web) + "): signed"},
+		{agent.SignEvent{Request: agent.SignRequest{User: "deploy", Login: true, Bound: true, Forwarded: true, Host: web, Via: jump}, Asked: true, Approved: true},
+			"login as deploy on web1 (" + fp(web) + "), forwarded from " + fp(jump) + ": signed, approved in the pop-up"},
+		{agent.SignEvent{Request: agent.SignRequest{User: "root", Login: true}, Asked: true, Err: agent.ErrDenied},
+			"login as root on an unnamed server, forwarding unknown: refused, not approved in the pop-up"},
+		{agent.SignEvent{Request: agent.SignRequest{Sudo: true, User: "alice", SudoHost: "db1", Bound: true, Privileged: true}, Refused: "privileged requests are set to deny", Err: agent.ErrDenied},
+			"sudo as alice on db1, privileged: refused: privileged requests are set to deny"},
+		{agent.SignEvent{Request: agent.SignRequest{Bound: true}, Err: errors.New("agent: no current shoossh certificate")},
+			"a signature that isn't a login: not signed: agent: no current shoossh certificate"},
+	} {
+		if got := describeRequest(c.ev.Request, names) + ": " + signOutcome(c.ev); got != c.want {
+			t.Errorf("got  %s\nwant %s", got, c.want)
+		}
 	}
 }

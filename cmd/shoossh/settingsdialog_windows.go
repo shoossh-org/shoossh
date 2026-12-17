@@ -355,19 +355,24 @@ func registerDialogClass() error {
 	return nil
 }
 
-// makeFonts makes the dialog's fonts from Windows' message font, the one
-// dialogs use, at the system's scaling.
-func (d *settingsDialog) makeFonts() {
+// makeFonts makes the dialog's fonts.
+func (d *settingsDialog) makeFonts() { d.font, d.bold = messageFonts(d.dpi, 600) }
+
+// messageFonts makes a regular font and one of weight boldWeight (600
+// semibold, 700 bold) from Windows' message font, the one dialogs use, at
+// dpi. The caller deletes them.
+func messageFonts(dpi, boldWeight int32) (font, bold uintptr) {
 	var ncm nonClientMetricsW
 	ncm.Size = uint32(unsafe.Sizeof(ncm))
 	if r, _, _ := procSystemParametersInfoW.Call(spiGetNonClientMetrics, uintptr(ncm.Size), uintptr(unsafe.Pointer(&ncm)), 0); r == 0 {
-		ncm.MessageFont = logFontW{Height: -d.scale(12), Weight: 400}
+		ncm.MessageFont = logFontW{Height: -12 * dpi / 96, Weight: 400}
 		copy(ncm.MessageFont.FaceName[:], windows.StringToUTF16("Segoe UI"))
 	}
 	lf := ncm.MessageFont
-	d.font, _, _ = procCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
-	lf.Weight = 600
-	d.bold, _, _ = procCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
+	font, _, _ = procCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
+	lf.Weight = boldWeight
+	bold, _, _ = procCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
+	return font, bold
 }
 
 func (d *settingsDialog) scale(v int32) int32 { return v * d.dpi / 96 }
@@ -513,7 +518,11 @@ func (d *settingsDialog) measure(hwnd windows.HWND, s string, font uintptr, w in
 	return r.Bottom - r.Top
 }
 
-func (d *settingsDialog) center(hwnd windows.HWND) {
+func (d *settingsDialog) center(hwnd windows.HWND) { centerWindow(hwnd) }
+
+// centerWindow puts hwnd in the middle of the screen, a little above
+// centre.
+func centerWindow(hwnd windows.HWND) {
 	var r windows.Rect
 	procGetWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&r)))
 	sw, _, _ := procGetSystemMetrics.Call(smCXScreen)

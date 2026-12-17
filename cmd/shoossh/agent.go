@@ -95,6 +95,7 @@ func runAgent(ctx context.Context, g *globalFlags, o agentOptions, logger *log.L
 	}
 	priv := &privilege{}
 	keepConfirmMode(ctx, g, a, floor, priv, logger) // before listening
+	a.SetSignLog(signLogger(logger))
 	holder := &tokenHolder{g: g}
 	holder.serveExtensions(ctx, a)
 	address := o.address

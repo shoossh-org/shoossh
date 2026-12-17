@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"os"
@@ -105,66 +106,160 @@ func describeConfirm(m agent.ConfirmMode) string {
 	return "never"
 }
 
-// confirmer asks the user, with a pop-up, whether the agent may sign, and
-// logs the answer.
+// confirmer asks the user, with a pop-up, whether the agent may sign. The
+// sign log records the answer; this logs only a pop-up that couldn't open.
 func confirmer(logger *log.Logger) agent.ConfirmFunc {
 	return func(r agent.SignRequest) bool {
-		text := confirmText(r, knownHostNames)
-		ok, err := askUser(confirmTitle, text, confirmTimeout)
-		what := "a signature"
-		switch {
-		case r.Key != nil && r.Login:
-			what = "a login as " + r.User + " with the added key " + r.Key.Describe()
-		case r.Key != nil:
-			what = "a signature with the added key " + r.Key.Describe()
-		case r.Sudo:
-			what = "sudo as " + r.User + " on " + r.SudoHost
-		case r.Login:
-			what = "a login as " + r.User
-		}
-		switch {
-		case err != nil:
-			logger.Printf("refused %s: couldn't ask: %v", what, err)
-		case ok:
-			logger.Printf("allowed %s", what)
-		default:
-			logger.Printf("refused %s: not approved", what)
+		ok, err := askUser(confirmTitle, confirmText(r, knownHostNames), confirmTimeout)
+		if err != nil {
+			logger.Printf("couldn't ask about %s: %v", describeRequest(r, knownHostNames), err)
 		}
 		return err == nil && ok
 	}
 }
 
-// confirmText is the pop-up's message. names finds what known_hosts calls a
-// host key, or "".
-func confirmText(r agent.SignRequest, names func(ssh.PublicKey) string) string {
-	server := func(k ssh.PublicKey) string {
+// signLogger logs every request to sign: what it was for, and whether the
+// agent signed, which is the answer to the server's challenge.
+func signLogger(logger *log.Logger) func(agent.SignEvent) {
+	return func(ev agent.SignEvent) {
+		logger.Printf("%s: %s", describeRequest(ev.Request, knownHostNames), signOutcome(ev))
+	}
+}
+
+// describeRequest says what a request to sign is for, in one line.
+func describeRequest(r agent.SignRequest, names func(ssh.PublicKey) string) string {
+	host := func(k ssh.PublicKey) string {
 		if k == nil {
-			return "a server the SSH client didn't name"
+			return "an unnamed server"
 		}
 		fp := ssh.FingerprintSHA256(k)
 		if n := names(k); n != "" {
 			return n + " (" + fp + ")"
 		}
-		return "the server with host key " + fp
+		return fp
 	}
 	var b strings.Builder
+	switch {
+	case r.Sudo:
+		fmt.Fprintf(&b, "sudo as %s on %s", r.User, r.SudoHost)
+	case r.Login:
+		fmt.Fprintf(&b, "login as %s on %s", r.User, host(r.Host))
+	default:
+		b.WriteString("a signature that isn't a login")
+	}
 	if r.Key != nil {
-		// A key added with ssh-add, not the shoossh certificate.
-		if r.Login {
-			fmt.Fprintf(&b, "Log in as %s on %s, with your key %s.\n\n", r.User, server(r.Host), r.Key.Describe())
-		} else {
-			fmt.Fprintf(&b, "A program asked shoossh to sign something that isn't an SSH login, with your key %s.\n\n", r.Key.Describe())
+		b.WriteString(" with the added key " + r.Key.Describe())
+	} else if r.Privileged {
+		b.WriteString(", privileged")
+	}
+	switch {
+	case r.Forwarded:
+		b.WriteString(", forwarded from " + host(r.Via))
+	case !r.Bound:
+		b.WriteString(", forwarding unknown")
+	}
+	return b.String()
+}
+
+// signOutcome says what the agent did with a request.
+func signOutcome(ev agent.SignEvent) string {
+	switch {
+	case ev.Err == nil && ev.Asked:
+		return "signed, approved in the pop-up"
+	case ev.Err == nil:
+		return "signed"
+	case ev.Asked:
+		return "refused, not approved in the pop-up"
+	case ev.Refused != "":
+		return "refused: " + ev.Refused
+	}
+	return "not signed: " + ev.Err.Error()
+}
+
+// span is part of a pop-up's text; bold for names, such as the account and
+// the host. message is the whole text, as spans.
+type span struct {
+	text string
+	bold bool
+}
+
+type message []span
+
+func (m *message) add(s string)            { *m = append(*m, span{s, false}) }
+func (m *message) name(s string)           { *m = append(*m, span{s, true}) }
+func (m *message) addf(f string, a ...any) { m.add(fmt.Sprintf(f, a...)) }
+
+// plain is the text without formatting, for ssh-askpass.
+func (m message) plain() string {
+	var b strings.Builder
+	for _, s := range m {
+		b.WriteString(s.text)
+	}
+	return b.String()
+}
+
+// pango is the text in Pango markup, for zenity. Every piece is escaped:
+// names can come from the server.
+func (m message) pango() string {
+	var b strings.Builder
+	for _, s := range m {
+		t := html.EscapeString(s.text)
+		if s.bold {
+			t = "<b>" + t + "</b>"
 		}
-	} else if r.Sudo {
+		b.WriteString(t)
+	}
+	return b.String()
+}
+
+// confirmText is the pop-up's message, with the account and the hosts in
+// bold. names finds what known_hosts calls a host key, or "".
+func confirmText(r agent.SignRequest, names func(ssh.PublicKey) string) message {
+	var m message
+	server := func(k ssh.PublicKey) {
+		if k == nil {
+			m.add("a server the SSH client didn't name")
+			return
+		}
+		fp := ssh.FingerprintSHA256(k)
+		if n := names(k); n != "" {
+			m.name(n)
+			m.add(" (" + fp + ")")
+			return
+		}
+		m.add("the server with host key ")
+		m.name(fp)
+	}
+	switch {
+	case r.Key != nil && r.Login:
+		// A key added with ssh-add, not the shoossh certificate.
+		m.add("Log in as ")
+		m.name(r.User)
+		m.add(" on ")
+		server(r.Host)
+		m.addf(", with your key %s.\n\n", r.Key.Describe())
+	case r.Key != nil:
+		m.addf("A program asked shoossh to sign something that isn't an SSH login, with your key %s.\n\n", r.Key.Describe())
+	case r.Sudo:
 		// The host names itself; with a forwarded agent, Via says which
 		// server really asked.
-		fmt.Fprintf(&b, "Run sudo as %s on %s, without a password.\n\n", r.User, r.SudoHost)
-	} else if r.Login && r.Privileged {
-		fmt.Fprintf(&b, "Log in as %s on %s, with privileged access: the server requires it for this account.\n\n", r.User, server(r.Host))
-	} else if r.Login {
-		fmt.Fprintf(&b, "Log in as %s on %s.\n\n", r.User, server(r.Host))
-	} else {
-		b.WriteString("A program asked shoossh to sign something that isn't an SSH login.\n\n")
+		m.add("Run sudo as ")
+		m.name(r.User)
+		m.add(" on ")
+		m.name(r.SudoHost)
+		m.add(", without a password.\n\n")
+	case r.Login:
+		m.add("Log in as ")
+		m.name(r.User)
+		m.add(" on ")
+		server(r.Host)
+		if r.Privileged {
+			m.add(", with privileged access: the server requires it for this account.\n\n")
+		} else {
+			m.add(".\n\n")
+		}
+	default:
+		m.add("A program asked shoossh to sign something that isn't an SSH login.\n\n")
 	}
 	switch {
 	case r.Forwarded:
@@ -172,12 +267,14 @@ func confirmText(r agent.SignRequest, names func(ssh.PublicKey) string) string {
 		if r.Sudo {
 			what = "sudo"
 		}
-		fmt.Fprintf(&b, "This request is forwarded from %s, where you're logged in with agent forwarding. Allow it only if you started this %s yourself.\n\n", server(r.Via), what)
+		m.add("This request is forwarded from ")
+		server(r.Via)
+		m.addf(", where you're logged in with agent forwarding. Allow it only if you started this %s yourself.\n\n", what)
 	case !r.Bound:
-		b.WriteString("The SSH client didn't say whether this request is forwarded from another server.\n\n")
+		m.add("The SSH client didn't say whether this request is forwarded from another server.\n\n")
 	}
-	b.WriteString("Allow it?")
-	return b.String()
+	m.add("Allow it?")
+	return m
 }
 
 // knownHostNames returns the names known_hosts gives a host key, such as

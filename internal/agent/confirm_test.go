@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"bytes"
 	"crypto/rand"
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -225,5 +227,75 @@ func TestLoginUser(t *testing.T) {
 		if _, _, ok := loginUser(data); ok {
 			t.Errorf("%s read as a login", name)
 		}
+	}
+}
+
+// The sign log hears about every request: signed or not, asked or not.
+func TestSignLog(t *testing.T) {
+	key := newKey(t)
+	a, err := New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := newCert(t, key, time.Hour)
+	if err := a.SetCertificate(cert); err != nil {
+		t.Fatal(err)
+	}
+	server := hostKey(t)
+	var events []SignEvent
+	a.SetSignLog(func(ev SignEvent) { events = append(events, ev) })
+	answer := true
+	a.SetConfirm(ConfirmNone, func(SignRequest) bool { return answer })
+
+	c := connClient(t, a)
+	if err := bind(t, c, server, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	last := func() SignEvent {
+		t.Helper()
+		if len(events) == 0 {
+			t.Fatal("nothing logged")
+		}
+		return events[len(events)-1]
+	}
+
+	// Signed without asking.
+	if _, err := c.Sign(cert, loginData("root", cert)); err != nil {
+		t.Fatal(err)
+	}
+	ev := last()
+	if ev.Err != nil || ev.Asked || ev.Request.User != "root" || !ev.Request.Login ||
+		ev.Request.Host == nil || !bytes.Equal(ev.Request.Host.Marshal(), server.PublicKey().Marshal()) {
+		t.Errorf("signed without asking: %+v", ev)
+	}
+
+	// Asked, and approved.
+	a.SetConfirm(ConfirmAll, func(SignRequest) bool { return answer })
+	if _, err := c.Sign(cert, loginData("alice", cert)); err != nil {
+		t.Fatal(err)
+	}
+	if ev := last(); ev.Err != nil || !ev.Asked || !ev.Approved || ev.Request.User != "alice" {
+		t.Errorf("approved: %+v", ev)
+	}
+
+	// Asked, and refused.
+	answer = false
+	if _, err := c.Sign(cert, loginData("bob", cert)); err == nil {
+		t.Fatal("signed a refused request")
+	}
+	if ev := last(); !errors.Is(ev.Err, ErrDenied) || !ev.Asked || ev.Approved || ev.Request.User != "bob" {
+		t.Errorf("refused: %+v", ev)
+	}
+
+	// Refused by policy, without asking.
+	a.SetConfirm(ConfirmAll, nil)
+	if _, err := c.Sign(cert, loginData("carol", cert)); err == nil {
+		t.Fatal("signed with no way to ask")
+	}
+	if ev := last(); ev.Asked || ev.Refused == "" || ev.Err == nil {
+		t.Errorf("no way to ask: %+v", ev)
+	}
+	if len(events) != 4 {
+		t.Errorf("%d events for 4 requests", len(events))
 	}
 }
