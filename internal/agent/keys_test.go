@@ -218,11 +218,11 @@ func TestAddedKeyConfirm(t *testing.T) {
 	var mu sync.Mutex
 	var asked []SignRequest
 	answer := false
-	a.SetConfirm(ConfirmNone, func(r SignRequest) bool {
+	a.SetConfirm(ConfirmNone, func(r SignRequest) Answer {
 		mu.Lock()
 		defer mu.Unlock()
 		asked = append(asked, r)
-		return answer
+		return answerOf(answer)
 	})
 	c := connClient(t, a)
 	priv, pub := newEd25519(t)
@@ -246,7 +246,7 @@ func TestAddedKeyConfirm(t *testing.T) {
 	}
 
 	// confirm_logins covers added keys too: here, forwarded requests.
-	a.SetConfirm(ConfirmForwarded, func(r SignRequest) bool { return false })
+	a.SetConfirm(ConfirmForwarded, func(r SignRequest) Answer { return Denied })
 	priv2, pub2 := newEd25519(t)
 	_ = c.Add(sshagent.AddedKey{PrivateKey: priv2})
 	if _, err := c.Sign(pub2, loginFor("bob", pub2)); err != nil {

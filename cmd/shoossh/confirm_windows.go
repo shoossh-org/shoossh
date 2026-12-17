@@ -7,6 +7,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/shoossh-org/shoossh/internal/agent"
 )
 
 var (
@@ -26,23 +28,24 @@ const idYes = 6
 
 // askUser asks in shoossh's own dialog, with names in bold, or if that
 // can't open, a message box.
-func askUser(title string, m message, timeout time.Duration) (bool, error) {
-	if ok, err := askDialog(title, m, timeout); err == nil {
-		return ok, nil
+func askUser(title string, m message, timeout time.Duration) (agent.Answer, error) {
+	if answer, err := askDialog(title, m, timeout); err == nil {
+		return answer, nil
 	}
 	return askMessageBox(title, m.plain(), timeout)
 }
 
 // askMessageBox shows a Yes/No message box, No by default so a stray Enter
-// refuses, on top of other windows. No answer within timeout counts as no.
-func askMessageBox(title, text string, timeout time.Duration) (bool, error) {
+// refuses, on top of other windows. It returns an error only when it
+// couldn't ask.
+func askMessageBox(title, text string, timeout time.Duration) (agent.Answer, error) {
 	t, err := windows.UTF16PtrFromString(text)
 	if err != nil {
-		return false, err
+		return agent.NotShown, err
 	}
 	c, err := windows.UTF16PtrFromString(title)
 	if err != nil {
-		return false, err
+		return agent.NotShown, err
 	}
 	const style = windows.MB_YESNO | windows.MB_ICONWARNING | windows.MB_DEFBUTTON2 |
 		windows.MB_TOPMOST | windows.MB_SETFOREGROUND
@@ -51,14 +54,28 @@ func askMessageBox(title, text string, timeout time.Duration) (bool, error) {
 	go bringToFront(c, done)
 	if procMessageBoxTimeout.Find() != nil {
 		ret, err := windows.MessageBox(0, t, c, style)
-		return ret == idYes, err
+		if ret == 0 {
+			return agent.NotShown, err
+		}
+		return boxAnswer(ret), nil
 	}
 	ret, _, err := procMessageBoxTimeout.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(c)),
 		uintptr(style), 0, uintptr(timeout.Milliseconds()))
 	if ret == 0 {
-		return false, err
+		return agent.NotShown, err
 	}
-	return ret == idYes, nil // 32000 when it timed out
+	return boxAnswer(int32(ret)), nil
+}
+
+// boxAnswer is the answer a message box's result gives.
+func boxAnswer(ret int32) agent.Answer {
+	switch ret {
+	case idYes:
+		return agent.Approved
+	case 32000: // MessageBoxTimeoutW's time limit
+		return agent.NoAnswer
+	}
+	return agent.Denied
 }
 
 // bringToFront brings the message box titled title to the front once it's

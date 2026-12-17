@@ -31,7 +31,7 @@ func TestPrivilegedRequests(t *testing.T) {
 	var asked []SignRequest
 	answer := true
 	on := false
-	a.SetConfirm(ConfirmNone, func(r SignRequest) bool { asked = append(asked, r); return answer })
+	a.SetConfirm(ConfirmNone, func(r SignRequest) Answer { asked = append(asked, r); return answerOf(answer) })
 	a.SetPrivileged(PrivilegedAskWhenOff, func() bool { return on })
 
 	// The ordinary certificate is offered first.

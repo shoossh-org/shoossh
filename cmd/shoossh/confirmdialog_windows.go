@@ -10,6 +10,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/shoossh-org/shoossh/internal/agent"
 )
 
 // The pop-up asking whether to sign: a small window of shoossh's own, as a
@@ -71,7 +73,7 @@ type askWindow struct {
 	dpi        int32
 	words      []placedText
 	textX      int32 // where the text starts
-	answer     bool
+	answer     agent.Answer
 }
 
 var (
@@ -84,24 +86,24 @@ var (
 
 // askDialog asks in shoossh's own window. It returns an error only if the
 // window couldn't open, so the caller can fall back to a message box.
-func askDialog(title string, m message, timeout time.Duration) (bool, error) {
-	result := make(chan bool, 1)
+func askDialog(title string, m message, timeout time.Duration) (agent.Answer, error) {
+	result := make(chan agent.Answer, 1)
 	opened := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		ok, err := runAskDialog(title, m, timeout, opened)
+		answer, err := runAskDialog(title, m, timeout, opened)
 		if err == nil {
-			result <- ok
+			result <- answer
 		}
 	}()
 	if err := <-opened; err != nil {
-		return false, err
+		return agent.NotShown, err
 	}
 	return <-result, nil
 }
 
-func runAskDialog(title string, m message, timeout time.Duration, opened chan<- error) (bool, error) {
+func runAskDialog(title string, m message, timeout time.Duration, opened chan<- error) (agent.Answer, error) {
 	if procSetThreadDpiAwarenessContext.Find() == nil {
 		procSetThreadDpiAwarenessContext.Call(dpiAwarenessSystemAware)
 	}
@@ -109,9 +111,9 @@ func runAskDialog(title string, m message, timeout time.Duration, opened chan<- 
 	askClassOnce.Do(func() { askClassErr = registerAskClass() })
 	if askClassErr != nil {
 		opened <- askClassErr
-		return false, askClassErr
+		return agent.NotShown, askClassErr
 	}
-	w := &askWindow{dpi: 96}
+	w := &askWindow{dpi: 96, answer: agent.Denied}
 	if procGetDpiForSystem.Find() == nil {
 		if v, _, _ := procGetDpiForSystem.Call(); v != 0 {
 			w.dpi = int32(v)
@@ -132,7 +134,7 @@ func runAskDialog(title string, m message, timeout time.Duration, opened chan<- 
 			err = errors.New("couldn't make the window")
 		}
 		opened <- err
-		return false, err
+		return agent.NotShown, err
 	}
 	hwnd := windows.HWND(h)
 	askWindows.Store(hwnd, w)
@@ -265,7 +267,7 @@ func askProc(hwnd windows.HWND, msg uint32, wparam, lparam uintptr) uintptr {
 	case wmCommand:
 		switch wparam & 0xffff {
 		case idYes:
-			w.answer = true
+			w.answer = agent.Approved
 			procDestroyWindow.Call(uintptr(hwnd))
 			return 0
 		case idNo, idCancel: // No, Escape, or the close box
@@ -275,6 +277,7 @@ func askProc(hwnd windows.HWND, msg uint32, wparam, lparam uintptr) uintptr {
 	case dmGetDefID: // Enter presses No
 		return dcHasDefID<<16 | idNo
 	case wmTimer: // no answer in time
+		w.answer = agent.NoAnswer
 		procDestroyWindow.Call(uintptr(hwnd))
 		return 0
 	case wmClose:

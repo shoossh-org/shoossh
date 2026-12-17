@@ -81,7 +81,7 @@ func TestConfirm(t *testing.T) {
 
 	var asked []SignRequest
 	answer := true
-	a.SetConfirm(ConfirmNone, func(r SignRequest) bool { asked = append(asked, r); return answer })
+	a.SetConfirm(ConfirmNone, func(r SignRequest) Answer { asked = append(asked, r); return answerOf(answer) })
 
 	sign := func(c sshagent.ExtendedAgent, user string) error {
 		_, err := c.Sign(cert, loginData(user, cert))
@@ -168,7 +168,7 @@ func TestConfirm(t *testing.T) {
 
 	// A forged session-bind is refused, and changes nothing.
 	answer = true
-	a.SetConfirm(ConfirmForwardedOrUnspecified, func(r SignRequest) bool { asked = append(asked, r); return answer })
+	a.SetConfirm(ConfirmForwardedOrUnspecified, func(r SignRequest) Answer { asked = append(asked, r); return answerOf(answer) })
 	c := connClient(t, a)
 	if err := bind(t, c, server1, false, server2); err == nil {
 		t.Error("accepted a session-bind signed by another key")
@@ -245,7 +245,7 @@ func TestSignLog(t *testing.T) {
 	var events []SignEvent
 	a.SetSignLog(func(ev SignEvent) { events = append(events, ev) })
 	answer := true
-	a.SetConfirm(ConfirmNone, func(SignRequest) bool { return answer })
+	a.SetConfirm(ConfirmNone, func(SignRequest) Answer { return answerOf(answer) })
 
 	c := connClient(t, a)
 	if err := bind(t, c, server, false, nil); err != nil {
@@ -270,11 +270,11 @@ func TestSignLog(t *testing.T) {
 	}
 
 	// Asked, and approved.
-	a.SetConfirm(ConfirmAll, func(SignRequest) bool { return answer })
+	a.SetConfirm(ConfirmAll, func(SignRequest) Answer { return answerOf(answer) })
 	if _, err := c.Sign(cert, loginData("alice", cert)); err != nil {
 		t.Fatal(err)
 	}
-	if ev := last(); ev.Err != nil || !ev.Asked || !ev.Approved || ev.Request.User != "alice" {
+	if ev := last(); ev.Err != nil || !ev.Asked || ev.Answer != Approved || ev.Request.User != "alice" {
 		t.Errorf("approved: %+v", ev)
 	}
 
@@ -283,7 +283,7 @@ func TestSignLog(t *testing.T) {
 	if _, err := c.Sign(cert, loginData("bob", cert)); err == nil {
 		t.Fatal("signed a refused request")
 	}
-	if ev := last(); !errors.Is(ev.Err, ErrDenied) || !ev.Asked || ev.Approved || ev.Request.User != "bob" {
+	if ev := last(); !errors.Is(ev.Err, ErrDenied) || !ev.Asked || ev.Answer != Denied || ev.Request.User != "bob" {
 		t.Errorf("refused: %+v", ev)
 	}
 
@@ -298,4 +298,12 @@ func TestSignLog(t *testing.T) {
 	if len(events) != 4 {
 		t.Errorf("%d events for 4 requests", len(events))
 	}
+}
+
+// answerOf answers yes or no, as a test's user would.
+func answerOf(yes bool) Answer {
+	if yes {
+		return Approved
+	}
+	return Denied
 }

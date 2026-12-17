@@ -114,9 +114,24 @@ type SignRequest struct {
 	loginKey []byte
 }
 
-// ConfirmFunc asks the user whether to sign. It must return false if it
-// can't ask, and should give up, returning false, after a while.
-type ConfirmFunc func(SignRequest) bool
+// Answer is what came of asking the user. Only Approved lets the agent
+// sign.
+type Answer int
+
+const (
+	// NotShown: the question couldn't be put to the user.
+	NotShown Answer = iota
+	// Approved: the user said yes.
+	Approved
+	// Denied: the user said no, or closed the question.
+	Denied
+	// NoAnswer: the user didn't answer in time.
+	NoAnswer
+)
+
+// ConfirmFunc asks the user whether to sign. It returns NotShown if it
+// can't ask, and should give up after a while, returning NoAnswer.
+type ConfirmFunc func(SignRequest) Answer
 
 // ErrDenied is returned when the user refused, or wasn't asked in time.
 var ErrDenied = errors.New("agent: the user didn't approve this signature")
@@ -201,8 +216,9 @@ func (c *conn) Extension(name string, contents []byte) ([]byte, error) {
 // SignEvent is what became of one request to sign, for the log.
 type SignEvent struct {
 	Request SignRequest
-	// Asked: the user was asked; Approved: and said yes.
-	Asked, Approved bool
+	// Asked: the agent tried to ask the user; Answer: what came of it.
+	Asked  bool
+	Answer Answer
 	// Refused says why the agent refused without asking, or "".
 	Refused string
 	// Err is nil when the agent signed.
@@ -253,8 +269,8 @@ func (c *conn) sign(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlag
 			return false
 		}
 		ev.Asked = true
-		ev.Approved = c.Agent.approve(ask, *r)
-		return ev.Approved
+		ev.Answer = c.Agent.approve(ask, *r)
+		return ev.Answer == Approved
 	}
 	added, err := c.Agent.signable(key)
 	if err != nil {
@@ -292,7 +308,7 @@ func (c *conn) sign(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlag
 
 // approve asks one question at a time, so several logins at once queue up
 // rather than stacking pop-ups.
-func (a *Agent) approve(ask ConfirmFunc, r SignRequest) bool {
+func (a *Agent) approve(ask ConfirmFunc, r SignRequest) Answer {
 	a.askMu.Lock()
 	defer a.askMu.Unlock()
 	return ask(r)

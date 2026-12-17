@@ -59,7 +59,7 @@ func TestCheckSudo(t *testing.T) {
 	// A refusal at the pop-up refuses sudo.
 	a := f.sudoAgent(c, true)
 	var asked []agent.SignRequest
-	a.SetConfirm(agent.ConfirmAll, func(r agent.SignRequest) bool { asked = append(asked, r); return false })
+	a.SetConfirm(agent.ConfirmAll, func(r agent.SignRequest) agent.Answer { asked = append(asked, r); return agent.Denied })
 	if _, err := f.v.CheckSudo(ctx, "claude", "web1", a.Conn()); err == nil || !strings.Contains(err.Error(), "didn't sign") {
 		t.Errorf("refused at the pop-up: %v", err)
 	}

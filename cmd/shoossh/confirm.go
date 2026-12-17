@@ -109,12 +109,13 @@ func describeConfirm(m agent.ConfirmMode) string {
 // confirmer asks the user, with a pop-up, whether the agent may sign. The
 // sign log records the answer; this logs only a pop-up that couldn't open.
 func confirmer(logger *log.Logger) agent.ConfirmFunc {
-	return func(r agent.SignRequest) bool {
-		ok, err := askUser(confirmTitle, confirmText(r, knownHostNames), confirmTimeout)
+	return func(r agent.SignRequest) agent.Answer {
+		answer, err := askUser(confirmTitle, confirmText(r, knownHostNames), confirmTimeout)
 		if err != nil {
 			logger.Printf("couldn't ask about %s: %v", describeRequest(r, knownHostNames), err)
+			return agent.NotShown
 		}
-		return err == nil && ok
+		return answer
 	}
 }
 
@@ -168,8 +169,14 @@ func signOutcome(ev agent.SignEvent) string {
 		return "signed, approved in the pop-up"
 	case ev.Err == nil:
 		return "signed"
+	case ev.Asked && ev.Answer == agent.Approved:
+		return "approved in the pop-up, but not signed: " + ev.Err.Error()
+	case ev.Asked && ev.Answer == agent.Denied:
+		return "refused, denied in the pop-up"
+	case ev.Asked && ev.Answer == agent.NoAnswer:
+		return "refused, no answer in the pop-up in time"
 	case ev.Asked:
-		return "refused, not approved in the pop-up"
+		return "refused, the pop-up couldn't be shown"
 	case ev.Refused != "":
 		return "refused: " + ev.Refused
 	}

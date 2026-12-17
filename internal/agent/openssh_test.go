@@ -57,11 +57,11 @@ func TestOpenSSHForwarding(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var asked []SignRequest
-	a.SetConfirm(ConfirmAll, func(r SignRequest) bool {
+	a.SetConfirm(ConfirmAll, func(r SignRequest) Answer {
 		mu.Lock()
 		defer mu.Unlock()
 		asked = append(asked, r)
-		return true
+		return Approved
 	})
 	sock := filepath.Join(dir, "agent.sock")
 	l, err := net.Listen("unix", sock)
@@ -209,7 +209,7 @@ func TestOpenSSHAdd(t *testing.T) {
 	os.Chmod(dir, 0o700)
 
 	a := shooshAgent(t)
-	a.SetConfirm(ConfirmNone, func(SignRequest) bool { return true })
+	a.SetConfirm(ConfirmNone, func(SignRequest) Answer { return Approved })
 	sock := filepath.Join(dir, "agent.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
