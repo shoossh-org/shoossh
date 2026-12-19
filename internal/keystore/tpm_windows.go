@@ -111,6 +111,9 @@ func (k *tpmKey) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byt
 	if err != nil {
 		return nil, fmt.Errorf("tpm: %w", err)
 	}
+	if int(n) > len(raw) {
+		return nil, fmt.Errorf("tpm: NCryptSignHash gave a signature of %d bytes", n)
+	}
 	return rawToASN1(raw[:n])
 }
 
@@ -121,11 +124,19 @@ func exportPublic(handle uintptr) (*ecdsa.PublicKey, error) {
 		handle, 0, uintptr(unsafe.Pointer(blobType)), 0, 0, 0, uintptr(unsafe.Pointer(&n)), 0); err != nil {
 		return nil, err
 	}
+	// The TPM can report success with no size: return an error, not crash,
+	// so the caller can try again later.
+	if n == 0 || n > 1024 {
+		return nil, fmt.Errorf("NCryptExportKey: the public key's size is %d", n)
+	}
 	blob := make([]byte, n)
 	if err := call("NCryptExportKey", procNCryptExportKey,
 		handle, 0, uintptr(unsafe.Pointer(blobType)), 0,
-		uintptr(unsafe.Pointer(&blob[0])), uintptr(n), uintptr(unsafe.Pointer(&n)), 0); err != nil {
+		uintptr(unsafe.Pointer(&blob[0])), uintptr(len(blob)), uintptr(unsafe.Pointer(&n)), 0); err != nil {
 		return nil, err
+	}
+	if int(n) > len(blob) {
+		return nil, fmt.Errorf("NCryptExportKey: the public key's size went from %d to %d", len(blob), n)
 	}
 	return parseECCPublicBlob(blob[:n])
 }
