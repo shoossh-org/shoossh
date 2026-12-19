@@ -139,11 +139,13 @@ type trayApp struct {
 	keySlots                      []*systray.MenuItem
 	shownKeys                     []ssh.PublicKey
 
-	mu          sync.Mutex
-	renewer     *agent.Renewer // set while this process runs the agent
-	agentErr    error          // why this process's agent stopped or didn't start
-	lastStart   time.Time
-	signingIn   bool
+	mu        sync.Mutex
+	renewer   *agent.Renewer // set while this process runs the agent
+	agentErr  error          // why this process's agent stopped or didn't start
+	lastStart time.Time
+	signingIn bool
+	// signInUntil is when the sign-in under way times out (traySignInLimit).
+	signInUntil time.Time
 	signInError string
 	// autoSignInDone: the tray has already signed in once by itself.
 	autoSignInDone bool
@@ -335,13 +337,16 @@ func (t *trayApp) refresh() {
 
 	t.mu.Lock()
 	inProcess, agentErr := t.renewer != nil, t.agentErr
-	signingIn, signInErr := t.signingIn, t.signInError
+	signingIn, signInErr, signInUntil := t.signingIn, t.signInError, t.signInUntil
 	t.mu.Unlock()
+	if signingIn {
+		// The icon, tooltip and headline say the browser is waiting.
+		v = v.SigningIn(signInUntil)
+	}
 
 	note := ""
 	switch {
 	case signingIn:
-		note = "Signing in: finish in your browser"
 	case signInErr != "":
 		note = "Sign-in failed: " + signInErr
 	case !running && agentErr != nil:
@@ -377,6 +382,7 @@ func (t *trayApp) refresh() {
 	systray.SetTooltip(v.Tooltip)
 	t.headline.SetTitle(v.Headline)
 	t.detail.SetTitle(v.Detail)
+	setMenuBold(t.headline, v.HeadlineBold)
 	t.setDot(t.headline, &t.headlineDot, v.HeadlineDot)
 	t.setDot(t.detail, &t.detailDot, v.DetailDot)
 	if v.Privileged != "" {
@@ -668,8 +674,10 @@ func (t *trayApp) startSignIn() {
 		return
 	}
 	t.signingIn, t.signInError = true, ""
+	t.signInUntil = time.Now().Add(traySignInLimit)
 	t.mu.Unlock()
 	t.logger.Printf("signing in")
+	t.poke() // show it now: an automatic sign-in starts from refresh itself
 
 	t.wg.Add(1)
 	go func() {
@@ -766,4 +774,18 @@ func (t *trayApp) prompt() string {
 		return "select_account"
 	}
 	return entra.PromptAuto
+}
+
+// menuItemID is item's ID in the tray library, which doesn't export it
+// but includes it in item.String(), as "MenuItem[7, …". 0 means unknown.
+func menuItemID(item *systray.MenuItem) uint32 {
+	return parseMenuItemID(item.String())
+}
+
+func parseMenuItemID(s string) uint32 {
+	var id uint32
+	if _, err := fmt.Sscanf(s, "MenuItem[%d,", &id); err != nil {
+		return 0
+	}
+	return id
 }

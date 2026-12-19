@@ -166,6 +166,41 @@ func TestDotImages(t *testing.T) {
 	}
 }
 
+// While the tray's sign-in waits in the browser, the headline says so,
+// in bold.
+func TestSigningIn(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.Local)
+	until := now.Add(5 * time.Minute)
+	for _, st := range []*agent.Status{
+		{State: agent.StateSignInRequired},
+		{State: agent.StateSignedOut},
+		{State: agent.StateOK, Identity: "dc@example.com", CertExpires: now.Add(time.Hour), NextAttempt: now},
+		nil,
+	} {
+		v := Describe(st, true, now).SigningIn(until)
+		if v.Kind != KindAttention || v.HeadlineDot != DotBad {
+			t.Errorf("%v: kind %v, dot %v; want attention, bad", st, v.Kind, v.HeadlineDot)
+		}
+		if v.Headline != "Finish signing in in your browser" || v.Detail != "Waiting for you there until 9:05 am" || !v.HeadlineBold {
+			t.Errorf("%v: %q / %q, bold %v", st, v.Headline, v.Detail, v.HeadlineBold)
+		}
+		if Describe(st, true, now).HeadlineBold {
+			t.Errorf("%v: bold before signing in", st)
+		}
+		if !strings.HasPrefix(v.Tooltip, "shoossh: Finish signing in in your browser\n") ||
+			strings.Contains(v.Tooltip, "Choose Sign in") || len(v.Tooltip) > maxTooltip {
+			t.Errorf("%v: tooltip %q", st, v.Tooltip)
+		}
+	}
+	// Privileged access stays on show, first in the tooltip.
+	st := &agent.Status{State: agent.StateOK, CertExpires: now.Add(time.Hour), PrivilegedUntil: now.Add(time.Hour)}
+	v := Describe(st, true, now).SigningIn(until)
+	if v.Privileged == "" || !strings.HasPrefix(v.Tooltip, "shoossh: Privileged access on") ||
+		!strings.Contains(v.Tooltip, "Finish signing in in your browser") {
+		t.Errorf("privileged: %q", v.Tooltip)
+	}
+}
+
 // Signed out: offer Sign in, but don't sign in by itself; no Sign out.
 func TestDescribeSignedOut(t *testing.T) {
 	v := Describe(&agent.Status{State: agent.StateSignedOut}, true, time.Now())

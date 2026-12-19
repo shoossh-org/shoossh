@@ -5,8 +5,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"fyne.io/systray"
 
 	"github.com/shoossh/shoossh/internal/agent"
 )
@@ -56,5 +59,21 @@ func TestPrivilegedMenu(t *testing.T) {
 		if got := privilegedMenu(tc.st, tc.running, "SSH.Privileged", now); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestMenuItemID(t *testing.T) {
+	for s, want := range map[string]uint32{
+		`MenuItem[7, "Sign in…"]`:              7,
+		`MenuItem[12, parent 3, "For 1 hour"]`: 12,
+		`something else`:                       0,
+	} {
+		if got := parseMenuItemID(s); got != want {
+			t.Errorf("parseMenuItemID(%q) = %d, want %d", s, got, want)
+		}
+	}
+	// The library's own format: a zero item has ID 0, but must parse.
+	if s := (&systray.MenuItem{}).String(); !strings.HasPrefix(s, "MenuItem[0, ") {
+		t.Errorf("the tray library writes items as %q", s)
 	}
 }

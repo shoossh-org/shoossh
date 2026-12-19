@@ -42,6 +42,9 @@ type View struct {
 	// is DotBad, a reminder that logins can reach privileged accounts.
 	Privileged string
 	Tooltip    string // shown on hover
+	// HeadlineBold draws the headline in bold, where the menu can (only
+	// on Windows): for something the user must do now.
+	HeadlineBold bool
 	// SignInNeeded means the Sign in item should be offered prominently.
 	SignInNeeded bool
 	// SignedIn means there's a sign-in to sign out of.
@@ -88,13 +91,31 @@ func Describe(st *agent.Status, running bool, now time.Time) View {
 		v.Privileged = "Privileged access on until " + clock(st.PrivilegedUntil) +
 			" (" + Remaining(st.PrivilegedUntil.Sub(now)) + " remaining)"
 	}
+	v.setTooltip()
+	return v
+}
+
+// SigningIn is v while a sign-in the tray started waits for the user in
+// their browser, until the tray gives up at until. The icon asks for
+// attention and the headline, in bold, and tooltip say where to go,
+// whatever the agent's own state: they would otherwise say "Choose Sign
+// in", which has already been chosen. Privileged access, if on, is still
+// shown.
+func (v View) SigningIn(until time.Time) View {
+	v.Kind = KindAttention
+	v.Headline, v.HeadlineDot, v.HeadlineBold = "Finish signing in in your browser", DotBad, true
+	v.Detail, v.DetailDot = "Waiting for you there until "+Clock(until), DotOff
+	v.setTooltip()
+	return v
+}
+
+func (v *View) setTooltip() {
 	tip := "shoossh: " + v.Headline + "\n" + v.Detail
 	if v.Privileged != "" {
 		// First, so the tooltip's limit never cuts it off.
 		tip = "shoossh: " + v.Privileged + "\n" + v.Headline + "\n" + v.Detail
 	}
 	v.Tooltip = truncate(tip, maxTooltip)
-	return v
 }
 
 // Clock writes a time of day as the tray and shoossh's messages show it,
