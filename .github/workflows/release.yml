@@ -52,7 +52,7 @@ jobs:
             'Components: main' 'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
             > /etc/apt/sources.list.d/backports.sources
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git dpkg-dev wixl \
+          apt-get install -y --no-install-recommends ca-certificates git build-essential wixl \
             debhelper config-package-dev golang-1.26-go/trixie-backports
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
