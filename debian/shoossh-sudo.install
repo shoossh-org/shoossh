@@ -1,0 +1,2 @@
+debian/pam/sudo.shoossh etc/pam.d/
+debian/pam/sudo-i.shoossh etc/pam.d/

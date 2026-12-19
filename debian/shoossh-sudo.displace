@@ -1,0 +1,2 @@
+/etc/pam.d/sudo.shoossh
+/etc/pam.d/sudo-i.shoossh

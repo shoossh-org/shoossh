@@ -3,6 +3,7 @@ Section: net
 Priority: optional
 Maintainer: David Cureton <david.cureton@dcureton.com>
 Build-Depends: debhelper-compat (= 13),
+               config-package-dev,
                golang-1.26-go:native | golang-go:native (>= 2:1.26~),
 Standards-Version: 4.7.2
 Homepage: https://github.com/shoossh/shoossh
@@ -39,6 +40,8 @@ Package: shoossh-sudo
 Architecture: all
 Section: admin
 Depends: ${misc:Depends}, shoossh-verifier (= ${source:Version}), sudo, libpam-modules
+Provides: ${diverted-files}
+Conflicts: ${diverted-files}
 Description: sudo without a password, using a shoossh pass
  Lets sudo accept a shoossh pass instead of the account's password. When
  someone runs sudo, shoossh asks their SSH agent (forwarded with ssh -A,
@@ -49,9 +52,10 @@ Description: sudo without a password, using a shoossh pass
  privileged_role). The agent then signs a fresh challenge, and can ask the
  person with a pop-up first.
  .
- It adds one line to /etc/pam.d/sudo, marked "sufficient": when shoossh
- can't approve, sudo asks for the password as before. Who may use sudo
- still comes from sudoers.
+ It displaces /etc/pam.d/sudo and /etc/pam.d/sudo-i with files that try
+ shoossh first, marked "sufficient", and then include sudo's own: when
+ shoossh can't approve, sudo asks for the password as before. Who may use
+ sudo still comes from sudoers.
 
 Package: shoossh-sshd-test
 Architecture: all

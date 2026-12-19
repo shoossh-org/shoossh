@@ -1,34 +1,30 @@
 #!/bin/sh
 # shoossh-sudo: let sudo accept a shoossh pass instead of a password.
 #
-# Adds one line to /etc/pam.d/sudo, before the password check:
-#
-#   auth sufficient pam_exec.so quiet seteuid stdout /usr/bin/shoossh pam-sudo # shoossh-sudo
-#
-# "sufficient" means: if shoossh approves, sudo needs no password; if it
-# doesn't, for any reason, PAM goes on to the password as before. So this
-# can't lock anyone out of sudo.
+# config-package-dev's code, which debhelper adds below, displaces
+# /etc/pam.d/sudo and /etc/pam.d/sudo-i: sudo's own files move to
+# *.shoossh-orig, and the names become links to this package's sudo.shoossh
+# and sudo-i.shoossh, which try shoossh first and then include sudo's files.
+# Its prerm undoes that.
 set -e
 
-pam=/etc/pam.d/sudo
-mark='# shoossh-sudo'
-line="auth sufficient pam_exec.so quiet seteuid stdout /usr/bin/shoossh pam-sudo $mark"
-
-if [ "$1" = configure ] && [ -f "$pam" ] && ! grep -qF "$mark" "$pam"; then
-	tmp=$(mktemp "$pam.shoossh.XXXXXX")
-	# Before the first auth line or include, so it's tried before the
-	# password; at the end if there's none.
-	awk -v line="$line" '
-		!done && /^[ \t]*(@include[ \t]+common-auth|auth[ \t])/ { print line; done = 1 }
-		{ print }
-		END { if (!done) print line }
-	' "$pam" > "$tmp"
-	chmod --reference="$pam" "$tmp"
-	chown --reference="$pam" "$tmp"
-	mv "$tmp" "$pam"
-	echo "shoossh-sudo: sudo now accepts a shoossh pass, with privileged access switched on, instead of a password." >&2
-fi
-
 #DEBHELPER#
+
+if [ "$1" = configure ]; then
+	# Before 0.2.19 this package added its line to sudo's own file, which
+	# is now the displaced original: take that line back out.
+	for f in /etc/pam.d/sudo.shoossh-orig /etc/pam.d/sudo-i.shoossh-orig; do
+		if [ -f "$f" ] && grep -qF '# shoossh-sudo' "$f"; then
+			tmp=$(mktemp "$f.XXXXXX")
+			grep -vF '# shoossh-sudo' "$f" > "$tmp" || true
+			chmod --reference="$f" "$tmp"
+			chown --reference="$f" "$tmp"
+			mv "$tmp" "$f"
+		fi
+	done
+	if [ -z "$2" ] || dpkg --compare-versions "$2" lt 0.2.19; then
+		echo "shoossh-sudo: sudo and sudo -i now accept a shoossh pass, with privileged access switched on, instead of a password." >&2
+	fi
+fi
 
 exit 0

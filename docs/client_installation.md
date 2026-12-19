@@ -77,7 +77,7 @@ On other distributions, download `shoossh-<version>-linux-amd64`, or `-arm64`, a
 sudo install -m 755 shoossh-<version>-linux-amd64 /usr/local/bin/shoossh
 ```
 
-The release's `SHA256SUMS` lists each file's checksum: `sha256sum -c SHA256SUMS --ignore-missing` checks the ones you downloaded. To build shoossh yourself instead, run `packaging/debian/build.sh` for the packages (needs Go and `dpkg-deb`), or `go build ./cmd/shoossh`.
+The release's `SHA256SUMS` lists each file's checksum: `sha256sum -c SHA256SUMS --ignore-missing` checks the ones you downloaded. To build shoossh yourself instead, run `dpkg-buildpackage -us -uc -b` for the packages (see [the technical notes](technical.md)), or `go build ./cmd/shoossh`.
 
 ### On a desktop: the tray app
 

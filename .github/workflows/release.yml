@@ -46,8 +46,14 @@ jobs:
     steps:
       - name: Install build tools
         run: |
+          # Go 1.26 for the Debian packages comes from trixie-backports, as
+          # debian/control asks; setup-go's is for the rest.
+          printf '%s\n' 'Types: deb' 'URIs: http://deb.debian.org/debian' 'Suites: trixie-backports' \
+            'Components: main' 'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+            > /etc/apt/sources.list.d/backports.sources
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git dpkg-dev wixl sudo
+          apt-get install -y --no-install-recommends ca-certificates git dpkg-dev wixl \
+            debhelper config-package-dev golang-1.26-go/trixie-backports
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,9 +73,22 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Debian packages
+        env:
+          # The test job ran the tests, as an ordinary user.
+          DEB_BUILD_OPTIONS: nocheck
         run: |
+          # Root in the container, over a checkout it doesn't own: let git,
+          # which go build asks about the commit, read it.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          packaging/debian/build.sh amd64 arm64
+          changelog=$(dpkg-parsechangelog -S Version)
+          [ "$changelog" = "$VERSION" ] || {
+            echo "debian/changelog is at $changelog, not $VERSION: add a changelog entry before tagging" >&2; exit 1; }
+          dpkg-buildpackage -us -uc -b
+          # arm64 is cross-built; the build dependencies were checked above.
+          dpkg-buildpackage -us -uc -B -aarm64 -d
+          mkdir -p dist
+          mv ../shoossh*_"$VERSION"_*.deb dist/
+          ls -l dist
 
       - name: Windows installer
         run: packaging/windows/build.sh

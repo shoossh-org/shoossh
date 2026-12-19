@@ -22,7 +22,7 @@ Register shoossh in Microsoft Entra ID first, as described in [Registering shoos
 
 ## 2. Install the packages
 
-Download `shoossh_<version>_<arch>.deb` and `shoossh-verifier_<version>_all.deb` from the [latest release](https://github.com/shoossh/shoossh/releases/latest), with `SHA256SUMS` to check them (`sha256sum -c SHA256SUMS --ignore-missing`). To build them yourself instead, run `packaging/debian/build.sh amd64 arm64` on any Debian machine with Go and `dpkg-deb`; it doesn't need root, and writes them to `dist/`.
+Download `shoossh_<version>_<arch>.deb` and `shoossh-verifier_<version>_all.deb` from the [latest release](https://github.com/shoossh/shoossh/releases/latest), with `SHA256SUMS` to check them (`sha256sum -c SHA256SUMS --ignore-missing`). To build them yourself instead, run `dpkg-buildpackage -us -uc -b` in the source on a Debian machine with its build dependencies (`debhelper`, `config-package-dev` and `golang-1.26-go` from trixie-backports); it doesn't need root, and writes them to the folder above.
 
 Copy them to the server and install them:
 
@@ -174,7 +174,7 @@ Each is a privileged request, so their shoossh asks with a pop-up, *Run sudo as 
 
 If shoossh can't approve, for any reason, `sudo` asks for the password as before, after a line saying why, when it's something they can fix. So installing it can't lock anyone out of `sudo`. Who may use `sudo`, and for what, still comes from `sudoers`. The usual 15-minute sudo timestamp still applies after either kind of approval.
 
-Decisions go to `/var/log/shoossh.log` as `SUDO ALLOW` and `SUDO DENY`. The package adds one line to `/etc/pam.d/sudo`, marked `# shoossh-sudo`, and removing the package takes it out again.
+Decisions go to `/var/log/shoossh.log` as `SUDO ALLOW` and `SUDO DENY`. The package displaces `/etc/pam.d/sudo` and `/etc/pam.d/sudo-i` (used by `sudo -i`) with its own, which try shoossh first and then include sudo's: dpkg moves sudo's files to `sudo.shoossh-orig` and `sudo-i.shoossh-orig`, and sudo's upgrades update them there. To change sudo's PAM rules, edit those. Removing the package puts sudo's files back.
 
 ## Checking and troubleshooting
 

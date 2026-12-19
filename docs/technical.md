@@ -266,18 +266,12 @@ A binary named `shoossh-tray` runs the tray when it's started without a command,
 
 **Step 4: install the verifier on the SSH host.** The verifier is the same binary, run by `sshd` as `shoossh verify --connection %C %u %k %t`.
 
-*On Debian and Ubuntu*, build the packages and install them on the host:
+*On Debian and Ubuntu*, build the packages from the `debian/` directory and install them on the host. `dpkg-buildpackage` writes them to the parent folder, versioned from `debian/changelog`. It needs debhelper, config-package-dev and Go 1.26 (`golang-1.26-go` from trixie-backports), but not root. Add `-B -aarm64` to cross-build. `./build.sh` builds everything a release has (the packages, the Windows installer and Linux binaries) into `dist/`, as the release workflow does:
 
 ```
-packaging/debian/build.sh amd64 arm64        # writes dist/*.deb; needs Go and dpkg-deb, not root
-sudo apt install ./dist/shoossh_<version>_amd64.deb ./dist/shoossh-verifier_<version>_all.deb
-```
-
-Or build them the standard Debian way from the `debian/` directory, which writes the packages to the parent folder, versioned from `debian/changelog`. It needs debhelper and Go 1.26 (`golang-1.26-go` from trixie-backports); add `-b -aarm64` to cross-build:
-
-```
-sudo apt install debhelper golang-1.26-go/trixie-backports
-dpkg-buildpackage -us -uc
+sudo apt install debhelper config-package-dev golang-1.26-go/trixie-backports
+dpkg-buildpackage -us -uc -b
+sudo apt install ../shoossh_<version>_amd64.deb ../shoossh-verifier_<version>_all.deb
 ```
 
 `shoossh` installs the program as `/usr/bin/shoossh`. `shoossh-verifier` asks about the host: the Entra tenant ID, the API's audiences, optionally the allowed client app IDs, any required app roles, the role that relaxes the UPN check, the login group, the role privileged accounts need, and whether to keep accepting keys in `authorized_keys`. It doesn't ask who may log in: that's up to each account's `~/.shoossh/authorized_identities` (see below), or `allow` lines you add to `verifier.conf` yourself. It checks each answer and asks again if one is invalid. Then it:
@@ -462,7 +456,7 @@ Role values are matched exactly, case included, as Entra issues them. Role chang
 
 ## sudo
 
-`shoossh-sudo` adds `auth sufficient pam_exec.so quiet seteuid stdout /usr/bin/shoossh pam-sudo` to `/etc/pam.d/sudo`. `pam-sudo` then:
+`shoossh-sudo` displaces `/etc/pam.d/sudo` and `/etc/pam.d/sudo-i` with config-package-dev: dpkg diverts sudo's files to `*.shoossh-orig`, and the names become links to the package's `sudo.shoossh` and `sudo-i.shoossh`. Each has `auth sufficient pam_exec.so quiet seteuid stdout /usr/bin/shoossh pam-sudo`, then `@include`s sudo's original, so sudo's own rules, and their changes in sudo's upgrades or on Ubuntu, still apply. Versions before 0.2.19 added the line to `/etc/pam.d/sudo` itself; upgrading takes it out of the original. `pam-sudo` then:
 
 1. **As root,** reads `SSH_AUTH_SOCK` from the environment of the process that ran it. `pam_exec` passes only PAM's environment, so it reads `/proc/<ppid>/environ`, after checking that the parent is `sudo`, started by `PAM_USER`.
 2. **As the user,** connects to that socket. The path is the user's choice, so root doesn't open it for them.
