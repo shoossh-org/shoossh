@@ -1,13 +1,8 @@
-shoossh (0.2.15) unstable; urgency=medium
+shoossh (0.2.18) unstable; urgency=medium
 
-  * Verifier: optional grants from the account's GECOS other field
-    (tid=, oid=, upn=), turned on with gecos_identities yes.
-  * Agent: log every request to sign, with the account, the server and
-    the outcome: signed, denied in the pop-up, no answer in time, the
-    pop-up couldn't be shown, or refused by a setting.
-  * Pop-up: the account and servers' names in bold; a window of
-    shoossh's own on Windows, zenity elsewhere when it's installed.
-  * The repository moved to github.com/shoossh/shoossh.
+  * Tray: no more crash when the TPM reports a public key size of 0.
+  * Tray: while a sign-in waits in the browser, the status says "Finish
+    signing in in your browser", in bold on Windows.
 
- -- David Cureton <david.cureton@dcureton.com>  Fri, 18 Dec 2026 06:55:46 +1100
+ -- David Cureton <david.cureton@dcureton.com>  Sat, 19 Dec 2026 13:59:26 +1100
 
